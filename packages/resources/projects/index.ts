@@ -39,14 +39,14 @@ export const WEB_APPS: WebApp[] = [
   {
     title: "いったね",
     description:
-      "訪れた施設をスタンプで集め、博物館や水族館などの思い出を残して次に行きたい場所を探せるおでかけ帳",
+      "博物館や水族館など、行った場所のスタンプを集めるWebアプリです。",
     app: "https://ittane.yend.dev/",
     thumbnail: "https://ittane.yend.dev/og-image.png",
   },
   {
     title: "おやこピット",
     description:
-      "授乳室・おむつ替えの場所を地図で探し、自治体の公式データから設備や利用条件を確認できるサービス",
+      "授乳室・おむつ替えの場所を地図で探せるサービスです。自治体の公式データから、施設の設備や利用条件を確認できます。",
     app: "https://oyakopit.yend.dev/",
     thumbnail: "https://oyakopit.yend.dev/ogp.png",
   },
