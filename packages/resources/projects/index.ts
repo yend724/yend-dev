@@ -37,9 +37,16 @@ export const LIBRARIES: Library[] = [
 
 export const WEB_APPS: WebApp[] = [
   {
+    title: "いったね",
+    description:
+      "訪れた施設をスタンプで集め、博物館や水族館などの思い出を残して次に行きたい場所を探せるおでかけ帳",
+    app: "https://ittane.yend.dev/",
+    thumbnail: "https://ittane.yend.dev/og-image.png",
+  },
+  {
     title: "おやこピット",
     description:
-      "東京23区の授乳室・おむつ替えの場所を地図で探し、設備や利用条件を確認できるサービス",
+      "授乳室・おむつ替えの場所を地図で探し、自治体の公式データから設備や利用条件を確認できるサービス",
     app: "https://oyakopit.yend.dev/",
     thumbnail: "https://oyakopit.yend.dev/ogp.png",
   },
