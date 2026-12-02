@@ -46,7 +46,7 @@ export const WEB_APPS: WebApp[] = [
   {
     title: "おやこピット",
     description:
-      "授乳室・おむつ替えの場所を地図で探せるサービスです。自治体の公式データから、施設の設備や利用条件を確認できます。",
+      "授乳室やおむつ替えスペースを地図で探せます。駅名や施設名でも検索できます。",
     app: "https://oyakopit.yend.dev/",
     thumbnail: "https://oyakopit.yend.dev/ogp.png",
   },
