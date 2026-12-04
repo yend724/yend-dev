@@ -1,9 +1,9 @@
-import "@/shared/assets/css/normalize.css";
+import "@/features/mist-portfolio/styles/base.css";
 
-import { OceanEnvironment } from "@/features/ocean-environment";
+import { MistPortfolio } from "@/features/mist-portfolio";
 
 const Page: React.FC = () => {
-  return <OceanEnvironment />;
+  return <MistPortfolio />;
 };
 
 export default Page;

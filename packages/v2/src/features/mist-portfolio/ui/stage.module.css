@@ -1,0 +1,77 @@
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: #08090b;
+}
+.canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 1.6s ease;
+}
+.ready .canvas {
+  opacity: 1;
+}
+.fallback {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 72% 40%, #36373b55, transparent 65%);
+}
+.fallback img {
+  position: absolute;
+  right: 5%;
+  top: 10%;
+  width: min(65vw, 850px);
+  height: auto;
+  opacity: 0.3;
+  filter: grayscale(1) blur(4px);
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse, #000 30%, transparent 70%);
+}
+.ready .fallback {
+  opacity: 0;
+  transition: opacity 1.6s;
+}
+.toggle {
+  position: fixed;
+  z-index: 4;
+  bottom: 26px;
+  right: clamp(24px, 4vw, 70px);
+  border: 0;
+  color: #bfc0c4;
+  background: #08090b88;
+  border-radius: 20px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(12px);
+}
+.toggle svg {
+  width: 10px;
+  height: 10px;
+  fill: currentColor;
+}
+@media (max-width: 760px) {
+  .fallback img {
+    top: 3%;
+    right: -10%;
+    width: 115vw;
+  }
+  .toggle {
+    bottom: 20px;
+    right: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas,
+  .ready .fallback {
+    transition: none;
+  }
+}
