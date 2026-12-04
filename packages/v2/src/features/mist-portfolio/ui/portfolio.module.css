@@ -16,13 +16,13 @@
   margin: 0;
 }
 .portfolio h2 {
-  font-size: clamp(30px, 4vw, 64px);
-  font-weight: 400;
-  letter-spacing: -0.055em;
+  font-size: clamp(30px, 3.3vw, 48px);
+  font-weight: 300;
+  letter-spacing: -0.04em;
   line-height: 1.1;
 }
 .portfolio h3 {
-  font-size: clamp(21px, 2.3vw, 34px);
+  font-size: clamp(21px, 1.8vw, 28px);
   font-weight: 400;
   letter-spacing: -0.035em;
   line-height: 1.4;
@@ -66,9 +66,9 @@
   z-index: 1;
 }
 .identity h1 {
-  font-size: clamp(100px, 18vw, 280px);
-  font-weight: 400;
-  letter-spacing: -0.09em;
+  font-size: clamp(100px, 10.5vw, 160px);
+  font-weight: 250;
+  letter-spacing: -0.06em;
   line-height: 0.82;
   margin-left: -0.06em;
 }
@@ -113,7 +113,7 @@
 .works,
 .playground {
   display: grid;
-  grid-template-columns: 0.9fr 1.1fr;
+  grid-template-columns: 0.8fr 1.2fr;
   gap: 7vw;
 }
 .sectionIntro {
@@ -127,7 +127,14 @@
   min-width: 0;
 }
 .work {
-  margin-bottom: 110px;
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 28px;
+  margin-bottom: 68px;
+}
+.work:not(:has(.thumbnail)) .workCopy {
+  grid-column: 1 / -1;
 }
 .work:last-child {
   margin-bottom: 0;
@@ -154,7 +161,7 @@
   transform: scale(1.025);
 }
 .workCopy {
-  padding: 25px 0 0;
+  padding: 0;
 }
 .workCopy p,
 .library p {
@@ -165,7 +172,7 @@
   margin-top: 13px;
 }
 .workCopy h3.featuredTitle {
-  font-size: clamp(26px, 3vw, 43px);
+  font-size: clamp(24px, 2vw, 30px);
 }
 .links {
   display: flex;
@@ -269,7 +276,7 @@
     align-items: flex-end;
   }
   .identity h1 {
-    font-size: clamp(94px, 26vw, 180px);
+    font-size: clamp(84px, 23vw, 120px);
   }
   .handle {
     font-size: 12px;
@@ -301,6 +308,7 @@
     margin-bottom: 62px;
   }
   .work {
+    display: block;
     margin-bottom: 76px;
   }
   .workCopy {

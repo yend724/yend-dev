@@ -41,17 +41,25 @@
   bottom: 26px;
   right: clamp(24px, 4vw, 70px);
   border: 0;
-  color: #bfc0c4;
-  background: #08090b88;
-  border-radius: 20px;
-  padding: 9px 12px;
+  color: #a9aaad;
+  background: transparent;
+  border-radius: 50%;
+  padding: 0;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
-  gap: 9px;
+  justify-content: center;
   cursor: pointer;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  backdrop-filter: blur(12px);
+}
+.toggle:hover,
+.toggle:focus-visible {
+  color: #fff;
+  background: #ffffff0a;
+}
+.toggle:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
 }
 .toggle svg {
   width: 10px;

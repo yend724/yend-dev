@@ -6,7 +6,7 @@ html {
   background: #08090b;
   color: #f0f0ee;
   color-scheme: dark;
-  font-family: Arial, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  font-family: Inter, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
   -webkit-font-smoothing: antialiased;
   scroll-behavior: smooth;
   scrollbar-color: #555 #08090b;
@@ -39,4 +39,11 @@ button {
   html {
     scroll-behavior: auto;
   }
+}
+@font-face {
+  font-family: Inter;
+  src: url("/assets/fonts/inter/inter-latin-variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
 }

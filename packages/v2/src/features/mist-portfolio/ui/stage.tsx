@@ -77,6 +77,7 @@ export const MistStage = () => {
           onClick={toggle}
           aria-pressed={paused}
           aria-label={paused ? "背景の動きを再生" : "背景の動きを止める"}
+          title={paused ? "背景の動きを再生" : "背景の動きを止める"}
         >
           <svg viewBox="0 0 12 12" aria-hidden="true">
             {paused ? (
@@ -85,7 +86,6 @@ export const MistStage = () => {
               <path d="M2 1h3v10H2zM7 1h3v10H7z" />
             )}
           </svg>
-          {paused ? "動きを再生" : "動きを止める"}
         </button>
       )}
     </>

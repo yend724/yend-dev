@@ -1,16 +1,15 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { MeshSurfaceSampler } from "three/addons/math/MeshSurfaceSampler.js";
 
-import details from "./avatar-details.json";
 import {
   fogFragment,
   fogVertex,
-  mistFragment,
-  mistVertex,
-  surfaceFragment,
-  surfaceVertex,
+  volumeFragment,
+  volumeVertex,
+  trailVertex,
+  trailFragment,
 } from "./shaders";
+import { createTrails } from "./trails";
+import { loadVolume } from "./volume";
 
 export type MistScene = {
   dispose: () => void;
@@ -34,11 +33,11 @@ const pose = (
 
 // The camera stays level; a continuous 3D path reveals the face, back and tail.
 const poses = [
-  pose(2.25, 0.7, 1.35, -0.12, 1.0, 0.28),
-  pose(-3.1, 0.4, 1.05, -0.32, 2.9, -0.2),
-  pose(-3.1, -0.1, 1.05, 0.85, 3.6, 0.18),
+  pose(2.15, 0.65, 1.4, -0.18, 0.7, 0.22),
+  pose(-3.0, -0.5, 0.86, -0.32, 2.9, -0.2),
+  pose(-3.0, -0.35, 0.86, 0.85, 3.6, 0.18),
   pose(2.8, -0.5, 1.3, 0.15, 4.3, 0.15),
-  pose(-2.9, 0.3, 1.05, 1.12, 5.5, -0.1),
+  pose(-2.9, -0.5, 0.86, 1.12, 5.5, -0.1),
   pose(2.7, 1.3, 0.8, -0.32, 2.65, -0.3),
   pose(3, 1.7, 0.55, -0.4, 2.9, -0.3),
 ];
@@ -50,7 +49,7 @@ export const createMistScene = async (
   const renderer = new THREE.WebGLRenderer({
     canvas,
     alpha: false,
-    antialias: false,
+    antialias: true,
     powerPreference: "low-power",
   });
   renderer.setClearColor(0x08090b);
@@ -64,136 +63,76 @@ export const createMistScene = async (
   const shared = {
     uTime: { value: 0 },
     uDissolve: { value: 0.15 },
-    uPixelRatio: { value: 1 },
   };
   const fogUniforms = { uTime: shared.uTime, uAspect: { value: 1 } };
-  const fog = new THREE.Mesh(
-    new THREE.PlaneGeometry(2, 2),
-    new THREE.ShaderMaterial({
-      uniforms: fogUniforms,
-      vertexShader: fogVertex,
-      fragmentShader: fogFragment,
-      depthTest: false,
-      depthWrite: false,
-    })
-  );
+  const plane = new THREE.PlaneGeometry(2, 2);
+  const fogMaterial = new THREE.ShaderMaterial({
+    uniforms: fogUniforms,
+    vertexShader: fogVertex,
+    fragmentShader: fogFragment,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const fog = new THREE.Mesh(plane, fogMaterial);
   fog.frustumCulled = false;
   fog.renderOrder = -2;
   scene.add(fog);
-  const surface = new THREE.ShaderMaterial({
-    uniforms: shared,
-    vertexShader: surfaceVertex,
-    fragmentShader: surfaceFragment,
-    transparent: true,
-    depthWrite: false,
-  });
-  const mist = new THREE.ShaderMaterial({
-    uniforms: shared,
-    vertexShader: mistVertex,
-    fragmentShader: mistFragment,
-    transparent: true,
-    depthWrite: false,
-  });
-  const faceMaterial = new THREE.ShaderMaterial({
-    uniforms: shared,
-    vertexShader: surfaceVertex,
-    fragmentShader: /* glsl */ `uniform float uDissolve; varying vec3 vNormal; varying vec3 vView; varying vec3 vPosition; uniform mat3 normalMatrix; void main(){vec3 outward=normalize(vec3(vPosition.x,0.,max(.12,vPosition.z-1.35)));float facing=smoothstep(.05,.45,dot(normalize(normalMatrix*outward),vView));float edge=smoothstep(0.,.8,abs(dot(normalize(vNormal),vView)));gl_FragColor=vec4(vec3(.035),facing*edge*.42*(1.-uDissolve*.6));}`,
-    transparent: true,
-    depthWrite: false,
-  });
-
-  const disposeResources = () => {
-    const geometries = new Set<THREE.BufferGeometry>();
-    const materials = new Set<THREE.Material>([surface, mist, faceMaterial]);
-    scene.traverse((object) => {
-      if (object instanceof THREE.Mesh || object instanceof THREE.Points) {
-        geometries.add(object.geometry);
-        const list = Array.isArray(object.material)
-          ? object.material
-          : [object.material];
-        list.forEach((material) => materials.add(material));
-      }
-    });
-    geometries.forEach((geometry) => geometry.dispose());
-    materials.forEach((material) => material.dispose());
-    renderer.dispose();
-  };
-
+  let volume;
   try {
-    const model = await new GLTFLoader().loadAsync("/models/sunameri.glb");
-    model.scene.updateMatrixWorld(true);
-    model.scene.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const geometry = object.geometry.clone().applyMatrix4(object.matrixWorld);
-      const mesh = new THREE.Mesh(geometry, surface);
-      group.add(mesh);
-      const sampler = new MeshSurfaceSampler(mesh).build();
-      // Seeded sampling keeps the mist stable across rerenders and screenshots.
-      let seed = 724;
-      const random = () => {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-        return seed / 4294967296;
-      };
-      // The r187 runtime exposes this setter; its declaration omits it.
-      (
-        sampler as MeshSurfaceSampler & {
-          setRandomGenerator: (random: () => number) => void;
-        }
-      ).setRandomGenerator(random);
-      const count = window.innerWidth < 761 ? 6500 : 11500;
-      const positions = new Float32Array(count * 3);
-      const normals = new Float32Array(count * 3);
-      const seeds = new Float32Array(count);
-      const point = new THREE.Vector3(),
-        normal = new THREE.Vector3();
-      for (let i = 0; i < count; i++) {
-        sampler.sample(point, normal);
-        point.toArray(positions, i * 3);
-        normal.toArray(normals, i * 3);
-        seeds[i] = random();
-      }
-      const clouds = new THREE.BufferGeometry();
-      clouds.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      clouds.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
-      clouds.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
-      const particles = new THREE.Points(clouds, mist);
-      particles.renderOrder = 2;
-      particles.frustumCulled = false;
-      group.add(particles);
-      object.geometry.dispose();
-      const originals = Array.isArray(object.material)
-        ? object.material
-        : [object.material];
-      originals.forEach((material: THREE.Material) => material.dispose());
-    });
-    for (const eye of details.eyes) {
-      const geometry = new THREE.SphereGeometry(0.065, 16, 12);
-      const matrix = new THREE.Matrix4().compose(
-        new THREE.Vector3(...eye.position),
-        new THREE.Quaternion().setFromUnitVectors(
-          new THREE.Vector3(0, 0, 1),
-          new THREE.Vector3(...eye.normal)
-        ),
-        new THREE.Vector3(1, 1, 0.48)
-      );
-      geometry.applyMatrix4(matrix);
-      const detail = new THREE.Mesh(geometry, faceMaterial);
-      detail.renderOrder = 1;
-      group.add(detail);
-    }
-    const mouth = new THREE.CatmullRomCurve3(
-      details.mouth.map((point) => new THREE.Vector3(...point))
-    );
-    const detail = new THREE.Mesh(
-      new THREE.TubeGeometry(mouth, 48, 0.009, 5, false),
-      faceMaterial
-    );
-    detail.renderOrder = 1;
-    group.add(detail);
+    volume = await loadVolume();
   } catch (error) {
-    disposeResources();
+    plane.dispose();
+    fogMaterial.dispose();
+    renderer.dispose();
     throw error;
   }
+  const uniforms = {
+    ...shared,
+    uField: { value: volume.field },
+    uNoise: { value: volume.noise },
+    uInverseModel: { value: new THREE.Matrix4() },
+    uCameraMatrix: { value: camera.matrixWorld },
+    uInverseProjection: { value: camera.projectionMatrixInverse },
+    uLight: { value: new THREE.Vector3() },
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: volumeVertex,
+    fragmentShader: volumeFragment,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const cloud = new THREE.Mesh(plane, material);
+  cloud.frustumCulled = false;
+  scene.add(cloud);
+  const trails = new THREE.LineSegments(
+    createTrails(volume.field, window.innerWidth < 761),
+    new THREE.ShaderMaterial({
+      uniforms: shared,
+      vertexShader: trailVertex,
+      fragmentShader: trailFragment,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  trails.frustumCulled = false;
+  trails.renderOrder = 2;
+  group.add(trails);
+  const worldLight = new THREE.Vector3(-0.4, 1, 0.6).normalize();
+  const inverseRotation = new THREE.Quaternion();
+  const disposeResources = () => {
+    plane.dispose();
+    trails.geometry.dispose();
+    trails.material.dispose();
+    fogMaterial.dispose();
+    material.dispose();
+    volume.field.dispose();
+    volume.noise.dispose();
+    renderer.dispose();
+  };
 
   let width = 1,
     height = 1,
@@ -209,18 +148,21 @@ export const createMistScene = async (
     smoothScroll = scroll;
   let pointerX = 0,
     pointerY = 0;
+  let quality = 0.75,
+    measuredTime = 0,
+    measuredFrames = 0;
   const rotation = new THREE.Quaternion();
+  const applyResolution = () => {
+    const pixelRatio =
+      Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5) * quality;
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(width, height, false);
+  };
   const readLayout = () => {
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     mobile = width < 761;
-    const pixelRatio = Math.min(
-      window.devicePixelRatio || 1,
-      mobile ? 1.25 : 1.5
-    );
-    shared.uPixelRatio.value = pixelRatio;
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(width, height, false);
+    applyResolution();
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     fogUniforms.uAspect.value = camera.aspect;
@@ -247,10 +189,22 @@ export const createMistScene = async (
   const render = (now: number) => {
     frame = 0;
     if (disposed || lost || document.hidden) return;
-    const delta = previousTime
-      ? Math.min((now - previousTime) / 1000, 0.06)
-      : 0;
+    const frameTime = previousTime ? (now - previousTime) / 1000 : 0;
+    const delta = Math.min(frameTime, 0.2);
     previousTime = now;
+    // Keep the HTML sharp while adapting only the atmospheric canvas on slow GPUs.
+    if (!paused && frameTime > 0) {
+      measuredTime += frameTime;
+      measuredFrames++;
+      if (measuredFrames >= 4) {
+        if (measuredTime / measuredFrames > 0.045 && quality > 0.4) {
+          quality = Math.max(0.4, quality * 0.75);
+          applyResolution();
+        }
+        measuredFrames = 0;
+        measuredTime = 0;
+      }
+    }
     if (!paused) elapsed += delta;
     shared.uTime.value = elapsed;
     // A paused or reduced-motion scene has no scroll-linked transforms either.
@@ -285,11 +239,11 @@ export const createMistScene = async (
             ? THREE.MathUtils.lerp(-1.3, 2, eased)
             : -1.3;
       group.position.set(
-        THREE.MathUtils.lerp(0.85, 0.2, hero),
-        THREE.MathUtils.lerp(readingY, 1.9, hero),
+        THREE.MathUtils.lerp(0.85, 0.1, hero),
+        THREE.MathUtils.lerp(readingY, 1.35, hero),
         0
       );
-      group.scale.setScalar(scale * 0.52);
+      group.scale.setScalar(scale * THREE.MathUtils.lerp(0.4, 0.52, hero));
     } else {
       const framing = Math.min(1, camera.aspect / 1.4);
       group.position.set(
@@ -304,6 +258,10 @@ export const createMistScene = async (
       group.position.x += pointerX * 0.08;
       group.position.y += pointerY * 0.04;
     }
+    group.updateMatrixWorld();
+    uniforms.uInverseModel.value.copy(group.matrixWorld).invert();
+    inverseRotation.copy(group.quaternion).invert();
+    uniforms.uLight.value.copy(worldLight).applyQuaternion(inverseRotation);
     renderer.render(scene, camera);
     if (!paused) frame = requestAnimationFrame(render);
   };

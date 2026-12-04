@@ -20,11 +20,16 @@ Next.js App Router の静的エクスポート構成。ビルド結果は `packa
 ## 表示と動き
 
 - 冒頭は `100svh`。ページ送りやスクロールの乗っ取りは行わず、ホイール・タッチ・キーボードで通常どおり読む。
-- 既存の `public/models/sunameri.glb` に遊泳変形とノイズによる透過を適用。表面からサンプリングした霧粒子と同じ変形を共有し、顔にも霧を重ねる。目と口はかすかに残す。
+- アイコンから新しく作った3D形状を `public/assets/mist/sunameri-volume.bin` に保持する。胴体・曲がった尾・左右のヒレを連続した距離場で造形し、WebGL2 のボリューム描画で内部まで透ける霧にする。目と口は霧の吸収の差で表現する。
+- 尾の付け根と左右のヒレを、それぞれの支点・位相で3D変形させて泳がせる。体に沿う流線は少し遅れて追従する。生成画像を貼った平面や、角度別画像の切り替えは使用していない。
 - 各セクションの実際の位置を計測して経路を補間する。画像の読み込みや画面サイズ変更で高さが変わっても経路を更新する。
-- スクロールを止めるとその場で小さく泳ぎ続ける。画面右下の「動きを止める」で姿勢と時間を固定できる。`prefers-reduced-motion` では最初から静止し、スクロールによる変形も停止する。
-- 非表示タブでは描画を停止。スマホは霧粒子数とピクセル比を減らし、縦画面に合わせて位置と大きさを変える。
-- WebGL・モデル読み込みが失敗してもプロフィール画像と全掲載内容を表示する。JavaScript 無効時も作品とリンクが読める。
+- スクロールを止めるとその場で小さく泳ぎ続ける。画面右下の小さな停止／再生アイコンで姿勢と時間を固定できる。`prefers-reduced-motion` では最初から静止し、スクロールによる変形も停止する。
+- 非表示タブでは描画を停止。スマホは流線の数とピクセル比を減らし、縦画面に合わせて位置と大きさを変える。遅い GPU では実測フレーム時間に応じて背景キャンバスの解像度だけを下げ、HTML の文字は鮮明に保つ。
+- WebGL・3D形状の読み込みが失敗してもプロフィール画像と全掲載内容を表示する。JavaScript 無効時も作品とリンクが読める。
+
+## 3D形状の再生成
+
+`packages/v2` で `node scripts/generate-mist-volume.mjs` を実行する。追加パッケージは不要。96 × 80 × 128 の RG8 データ（距離場と顔の吸収量、約1.9MiB）を決定的に再生成する。生成画像はデザイン確認用にのみ保存し、実行時には読み込まない。
 
 ## 掲載データ
 
@@ -41,12 +46,17 @@ src/features/mist-portfolio/
   ui/portfolio.module.css               PC・スマホのレイアウト
   ui/stage.tsx                         遅延読込、動きの停止、フォールバック
   ui/thumbnail.tsx                     OG 画像、取得失敗時の処理
-  scene/create-scene.ts                経路、モデル、粒子、描画のライフサイクル
-  scene/shaders.ts                     遊泳、表面のゆらぎ、霧
-  scene/avatar-details.json            既存モデル上の目と口の座標
+  scene/create-scene.ts                3D経路、描画のライフサイクル
+  scene/shaders.ts                     尾・ヒレの遊泳変形、霧のボリューム描画
+  scene/volume.ts                      距離場とノイズの3Dテクスチャ
+  scene/trails.ts                      体に沿う霧の流線
   styles/base.css                     トップページの基礎スタイル
 ```
 
 `app → features → shared` の依存方向を維持する。作品データは `shared/config` 経由で参照し、他の feature は import しない。
 
 旧海中デモ `/demo/` とモデル一覧 `/objects/` は引き続き利用できる。旧デモの実装は `features/ocean-demo`、旧試作シーンは `features/ocean-environment` に残している。
+
+## デザインとフォント
+
+[完成デザインと実装画面](../../docs/reviews/v2-mist/README.md)を参照。英字は Inter Variable を同梱して外部フォント通信を不要にしている。ライセンスは `public/assets/fonts/inter/OFL.txt`（SIL Open Font License）。
