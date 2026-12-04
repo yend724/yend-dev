@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { createFluid } from "./fluid";
+import { tailPosition } from "./motion";
 import {
   fogFragment,
   fogVertex,
@@ -10,6 +12,7 @@ import {
 } from "./shaders";
 import { createTrails } from "./trails";
 import { loadVolume } from "./volume";
+import { createWake } from "./wake";
 
 export type MistScene = {
   dispose: () => void;
@@ -33,7 +36,7 @@ const pose = (
 
 // The camera stays level; a continuous 3D path reveals the face, back and tail.
 const poses = [
-  pose(2.15, 0.65, 1.4, -0.18, 0.7, 0.22),
+  pose(2.05, 0.65, 1.35, -0.18, 0.9, 0.43),
   pose(-3.0, -0.5, 0.86, -0.32, 2.9, -0.2),
   pose(-3.0, -0.35, 0.86, 0.85, 3.6, 0.18),
   pose(2.8, -0.5, 1.3, 0.15, 4.3, 0.15),
@@ -54,9 +57,11 @@ export const createMistScene = async (
   });
   renderer.setClearColor(0x08090b);
   const scene = new THREE.Scene();
+  const atmosphere = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 60);
   camera.position.set(0, 0.4, 12);
   camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
   const group = new THREE.Group();
   scene.add(group);
 
@@ -64,7 +69,12 @@ export const createMistScene = async (
     uTime: { value: 0 },
     uDissolve: { value: 0.15 },
   };
-  const fogUniforms = { uTime: shared.uTime, uAspect: { value: 1 } };
+  const fogUniforms = {
+    uTime: shared.uTime,
+    uAspect: { value: 1 },
+    uFluid: { value: null as THREE.Texture | null },
+    uFluidTexel: { value: new THREE.Vector2(1 / 384, 1 / 256) },
+  };
   const plane = new THREE.PlaneGeometry(2, 2);
   const fogMaterial = new THREE.ShaderMaterial({
     uniforms: fogUniforms,
@@ -76,7 +86,7 @@ export const createMistScene = async (
   const fog = new THREE.Mesh(plane, fogMaterial);
   fog.frustumCulled = false;
   fog.renderOrder = -2;
-  scene.add(fog);
+  atmosphere.add(fog);
   let volume;
   try {
     volume = await loadVolume();
@@ -105,11 +115,11 @@ export const createMistScene = async (
   });
   const cloud = new THREE.Mesh(plane, material);
   cloud.frustumCulled = false;
-  scene.add(cloud);
-  const trails = new THREE.LineSegments(
+  atmosphere.add(cloud);
+  const trails = new THREE.Mesh(
     createTrails(volume.field, window.innerWidth < 761),
     new THREE.ShaderMaterial({
-      uniforms: shared,
+      uniforms: { ...shared, uNoise: uniforms.uNoise },
       vertexShader: trailVertex,
       fragmentShader: trailFragment,
       transparent: true,
@@ -121,6 +131,32 @@ export const createMistScene = async (
   trails.frustumCulled = false;
   trails.renderOrder = 2;
   group.add(trails);
+  // Volume integration adapts first; ribbons retain a higher resolution than the atmosphere.
+  const atmosphereTarget = new THREE.WebGLRenderTarget(1, 1, {
+    depthBuffer: false,
+    stencilBuffer: false,
+  });
+  const composite = new THREE.ShaderMaterial({
+    uniforms: { uAtmosphere: { value: atmosphereTarget.texture } },
+    vertexShader: fogVertex,
+    fragmentShader: /* glsl */ `uniform sampler2D uAtmosphere; varying vec2 vUv; void main(){gl_FragColor=texture2D(uAtmosphere,vUv);}`,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const backdrop = new THREE.Mesh(plane, composite);
+  backdrop.frustumCulled = false;
+  backdrop.renderOrder = -3;
+  scene.add(backdrop);
+  const wake = createWake(shared.uTime, window.innerWidth < 761);
+  scene.add(wake.mesh);
+  const fluid = createFluid(renderer, window.innerWidth / window.innerHeight);
+  if (fluid) {
+    fogUniforms.uFluid.value = fluid.texture;
+    fogUniforms.uFluidTexel.value.copy(fluid.texel);
+  }
+  const projected = new THREE.Vector3();
+  const tailUv = new THREE.Vector2(),
+    pointerUv = new THREE.Vector2();
   const worldLight = new THREE.Vector3(-0.4, 1, 0.6).normalize();
   const inverseRotation = new THREE.Quaternion();
   const disposeResources = () => {
@@ -131,6 +167,10 @@ export const createMistScene = async (
     material.dispose();
     volume.field.dispose();
     volume.noise.dispose();
+    atmosphereTarget.dispose();
+    composite.dispose();
+    wake.dispose();
+    fluid?.dispose();
     renderer.dispose();
   };
 
@@ -148,15 +188,21 @@ export const createMistScene = async (
     smoothScroll = scroll;
   let pointerX = 0,
     pointerY = 0;
-  let quality = 0.75,
+  let quality = 1,
     measuredTime = 0,
     measuredFrames = 0;
   const rotation = new THREE.Quaternion();
   const applyResolution = () => {
-    const pixelRatio =
-      Math.min(window.devicePixelRatio || 1, mobile ? 1.25 : 1.5) * quality;
-    renderer.setPixelRatio(pixelRatio);
+    const pixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      mobile ? 1.25 : 1.5
+    );
+    renderer.setPixelRatio(pixelRatio * (paused ? 1 : Math.sqrt(quality)));
     renderer.setSize(width, height, false);
+    atmosphereTarget.setSize(
+      Math.max(1, Math.round(width * pixelRatio * (paused ? 1 : quality))),
+      Math.max(1, Math.round(height * pixelRatio * (paused ? 1 : quality)))
+    );
   };
   const readLayout = () => {
     width = canvas.clientWidth;
@@ -239,11 +285,11 @@ export const createMistScene = async (
             ? THREE.MathUtils.lerp(-1.3, 2, eased)
             : -1.3;
       group.position.set(
-        THREE.MathUtils.lerp(0.85, 0.1, hero),
+        THREE.MathUtils.lerp(0.85, 0.3, hero),
         THREE.MathUtils.lerp(readingY, 1.35, hero),
         0
       );
-      group.scale.setScalar(scale * THREE.MathUtils.lerp(0.4, 0.52, hero));
+      group.scale.setScalar(scale * THREE.MathUtils.lerp(0.4, 0.43, hero));
     } else {
       const framing = Math.min(1, camera.aspect / 1.4);
       group.position.set(
@@ -262,6 +308,24 @@ export const createMistScene = async (
     uniforms.uInverseModel.value.copy(group.matrixWorld).invert();
     inverseRotation.copy(group.quaternion).invert();
     uniforms.uLight.value.copy(worldLight).applyQuaternion(inverseRotation);
+    if (!paused) {
+      wake.update(elapsed, group.matrixWorld);
+      tailPosition(elapsed, projected)
+        .applyMatrix4(group.matrixWorld)
+        .project(camera);
+      tailUv.set(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
+      pointerUv.set(pointerX + 0.5, pointerY + 0.5);
+      if (fluid)
+        fogUniforms.uFluid.value = fluid.step(
+          delta,
+          elapsed,
+          tailUv,
+          pointerUv
+        );
+    }
+    renderer.setRenderTarget(atmosphereTarget);
+    renderer.render(atmosphere, camera);
+    renderer.setRenderTarget(null);
     renderer.render(scene, camera);
     if (!paused) frame = requestAnimationFrame(render);
   };
@@ -310,6 +374,7 @@ export const createMistScene = async (
   return {
     setPaused: (value) => {
       paused = value;
+      applyResolution();
       previousTime = 0;
       cancelAnimationFrame(frame);
       frame = 0;

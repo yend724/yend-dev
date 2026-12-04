@@ -1,12 +1,16 @@
 import { writeFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
+import { DataUtils } from "three";
 
 // Sculpt an original, continuous volume from the profile icon's silhouette.
-// No triangle surface is displayed. R stores signed distance; G facial shadow.
+// No triangle surface is displayed. RGBA stores torso, tail, one mirrored fin, and facial shadow.
 // Keep dimensions and bounds in sync with scene/volume.ts.
 const dimensions = [96, 80, 128];
 const minimum = [-3, -2.2, -4.4];
 const extent = [6, 5, 7.4];
-const bytes = new Uint8Array(dimensions[0] * dimensions[1] * dimensions[2] * 2);
+const bytes = new Uint16Array(
+  dimensions[0] * dimensions[1] * dimensions[2] * 4
+);
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const blend = (a, b, k) => {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
@@ -47,14 +51,14 @@ const leaf = (x, y, z, root, tip, width, thickness, bow) => {
 };
 
 const shape = (x, y, z) => {
-  let d = ellipsoid(x, y - 0.08, z - 0.48, 0.83, 0.97, 1.58);
-  d = blend(d, ellipsoid(x, y + 0.04, z + 0.65, 0.57, 0.62, 1.25), 0.4);
-  // Raised tail follows a smooth curve, with a gradual taper.
+  let body = ellipsoid(x, y - 0.08, z - 0.48, 0.83, 0.97, 1.58);
+  body = blend(body, ellipsoid(x, y + 0.04, z + 0.5, 0.57, 0.62, 0.95), 0.4);
+  let tail = 1;
   for (let i = 0; i < 9; i++) {
-    const t = i / 8;
-    const radius = 0.29 * (1 - t) + 0.085;
-    d = blend(
-      d,
+    const t = i / 8,
+      radius = 0.29 * (1 - t) + 0.085;
+    tail = blend(
+      tail,
       ellipsoid(
         x,
         y - (0.05 + 1.05 * t * t),
@@ -66,27 +70,31 @@ const shape = (x, y, z) => {
       0.19
     );
   }
-  const side = Math.abs(x);
-  d = blend(
-    d,
+  tail = blend(
+    tail,
     leaf(
-      side,
+      Math.abs(x),
       y,
       z,
-      [0.48, -0.23, 0.28],
-      [1.78, -1.03, -1.24],
-      0.42,
-      0.15,
-      -0.12
+      [0, 1.08, -2.74],
+      [1.4, 1.57, -3.45],
+      0.4,
+      0.13,
+      -0.04
     ),
-    0.18
-  );
-  d = blend(
-    d,
-    leaf(side, y, z, [0, 1.08, -2.74], [1.4, 1.57, -3.45], 0.4, 0.13, -0.04),
     0.14
   );
-  return d;
+  const fin = leaf(
+    x,
+    y,
+    z,
+    [0.48, -0.23, 0.28],
+    [1.78, -1.03, -1.24],
+    0.42,
+    0.15,
+    -0.12
+  );
+  return [body, tail, fin];
 };
 
 for (let z = 0; z < dimensions[2]; z++)
@@ -95,12 +103,12 @@ for (let z = 0; z < dimensions[2]; z++)
       const px = minimum[0] + ((x + 0.5) / dimensions[0]) * extent[0];
       const py = minimum[1] + ((y + 0.5) / dimensions[1]) * extent[1];
       const pz = minimum[2] + ((z + 0.5) / dimensions[2]) * extent[2];
-      const d = shape(px, py, pz);
+      const parts = shape(px, py, pz);
       const eye = Math.exp(
         -(
-          ((Math.abs(px) - 0.66) / 0.14) ** 2 +
-          ((py - 0.26) / 0.11) ** 2 +
-          ((pz - 1.36) / 0.12) ** 2
+          ((Math.abs(px) - 0.66) / 0.13) ** 2 +
+          ((py - 0.26) / 0.1) ** 2 +
+          ((pz - 1.36) / 0.16) ** 2
         ) * 1.7
       );
       const mouthZ = 0.48 + 1.58 * Math.sqrt(Math.max(0, 1 - (px / 0.87) ** 2));
@@ -109,12 +117,34 @@ for (let z = 0; z < dimensions[2]; z++)
         Math.exp(-(((py - mouthY) / 0.035) ** 2 + ((pz - mouthZ) / 0.1) ** 2)) *
         Math.max(0, 1 - (Math.abs(px) / 0.65) ** 4) *
         0.45;
-      const index = ((z * dimensions[1] + y) * dimensions[0] + x) * 2;
-      bytes[index] = Math.round(clamp(d / 2 + 0.5, 0, 1) * 255);
-      bytes[index + 1] = Math.round(clamp(Math.max(eye, mouth), 0, 1) * 255);
+      const index = ((z * dimensions[1] + y) * dimensions[0] + x) * 4;
+      for (let part = 0; part < 3; part++)
+        bytes[index + part] = DataUtils.toHalfFloat(clamp(parts[part], -1, 1));
+      bytes[index + 3] = DataUtils.toHalfFloat(
+        clamp(Math.max(eye, mouth), 0, 1)
+      );
     }
+// Validate the serialized representation too: all three shapes need an interior.
+for (let part = 0; part < 3; part++) {
+  let interior = false;
+  for (let i = part; i < bytes.length; i += 4) {
+    const value = DataUtils.fromHalfFloat(bytes[i]);
+    if (!Number.isFinite(value) || value < -1 || value > 1)
+      throw new Error("Invalid distance encoding");
+    if (value < -0.015) interior = true;
+  }
+  if (!interior) throw new Error(`Missing interior in joint ${part}`);
+}
+const raw = new Uint8Array(bytes.buffer);
+const compressed = gzipSync(raw, { level: 9 });
 await writeFile(
   new URL("../public/assets/mist/sunameri-volume.bin", import.meta.url),
-  bytes
+  raw
 );
-console.log(`Wrote ${bytes.length} bytes (${dimensions.join(" × ")}, RG8)`);
+await writeFile(
+  new URL("../public/assets/mist/sunameri-volume.bin.gz", import.meta.url),
+  compressed
+);
+console.log(
+  `Wrote ${bytes.byteLength} bytes (${dimensions.join(" × ")}, RGBA16F), gzip ${compressed.byteLength} bytes`
+);

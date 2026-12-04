@@ -1,10 +1,26 @@
 import * as THREE from "three";
+import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 
 // The trails follow the same 3D body, then gradually drift away from its surface.
 export const createTrails = (field: THREE.Data3DTexture, mobile: boolean) => {
-  const data = field.image.data as Uint8Array;
-  const read = (x: number, y: number, z: number) =>
-    data[((z * 80 + y) * 96 + x) * 2];
+  const encoded = field.image.data as Uint16Array;
+  const data = Float32Array.from(
+    encoded,
+    (value) => (THREE.DataUtils.fromHalfFloat(value) + 1) * 127.5
+  );
+  const blend = (a: number, b: number, k: number) => {
+    const h = Math.max(k - Math.abs(a - b), 0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  };
+  const read = (x: number, y: number, z: number) => {
+    const index = ((z * 80 + y) * 96 + x) * 4;
+    const mirror = ((z * 80 + y) * 96 + (95 - x)) * 4;
+    return blend(
+      blend(data[index], data[index + 1], 0.25 * 127.5),
+      Math.min(data[index + 2], data[mirror + 2]),
+      0.16 * 127.5
+    );
+  };
   const distance = (p: THREE.Vector3) => {
     const x = THREE.MathUtils.clamp(((p.x + 3) / 6) * 96 - 0.5, 0, 94.999);
     const y = THREE.MathUtils.clamp(((p.y + 2.2) / 5) * 80 - 0.5, 0, 78.999);
@@ -30,19 +46,19 @@ export const createTrails = (field: THREE.Data3DTexture, mobile: boolean) => {
   const probe = new THREE.Vector3();
   const gradient = (p: THREE.Vector3, n: THREE.Vector3) => {
     probe.copy(p);
-    probe.x += 0.04;
+    probe.x += 0.09;
     const x1 = distance(probe);
-    probe.x -= 0.08;
+    probe.x -= 0.18;
     const x0 = distance(probe);
     probe.copy(p);
-    probe.y += 0.04;
+    probe.y += 0.09;
     const y1 = distance(probe);
-    probe.y -= 0.08;
+    probe.y -= 0.18;
     const y0 = distance(probe);
     probe.copy(p);
-    probe.z += 0.04;
+    probe.z += 0.09;
     const z1 = distance(probe);
-    probe.z -= 0.08;
+    probe.z -= 0.18;
     const z0 = distance(probe);
     return n.set(x1 - x0, y1 - y0, z1 - z0).normalize();
   };
@@ -53,12 +69,16 @@ export const createTrails = (field: THREE.Data3DTexture, mobile: boolean) => {
         if (Math.abs(read(x, y, z) - 127.5) > 2) continue;
         candidates.push(x, y, z);
       }
-  const count = mobile ? 900 : 1800,
-    steps = 18;
-  const positions = new Float32Array(count * steps * 2 * 3);
+  const count = mobile ? 550 : 1000,
+    steps = 24;
+  const turbulence = new ImprovedNoise();
+  const positions = new Float32Array(count * steps * 4 * 3);
   const normals = new Float32Array(positions.length);
-  const seeds = new Float32Array(count * steps * 2);
+  const seeds = new Float32Array(count * steps * 4);
   const ages = new Float32Array(seeds.length);
+  const sides = new Float32Array(seeds.length);
+  const tangents = new Float32Array(positions.length);
+  const indices: number[] = [];
   let seed = 724;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -78,14 +98,26 @@ export const createTrails = (field: THREE.Data3DTexture, mobile: boolean) => {
       -2.2 + ((y + 0.5) / 80) * 5,
       -4.4 + ((z + 0.5) / 128) * 7.4
     );
+    point.x += (random() - 0.5) * 0.05;
+    point.y += (random() - 0.5) * 0.05;
+    point.z += (random() - 0.5) * 0.05;
     gradient(point, normal);
     const randomSeed = random(),
-      length = 0.4 + randomSeed * 1.1;
-    direction.set((randomSeed - 0.5) * 0.16, 0.09, -1).normalize();
+      length = 0.65 + randomSeed * 1.65;
     for (let j = 0; j < steps; j++) {
       previous.copy(point);
       previousNormal.copy(normal);
       const age = (j + 1) / steps;
+      const fx = point.x * 1.3,
+        fy = point.y * 1.3,
+        fz = point.z * 0.65;
+      direction
+        .set(
+          turbulence.noise(fx, fy, fz) * 1.25,
+          turbulence.noise(fx + 5.2, fy + 1.3, fz + 7.1) * 1.25,
+          -1 + turbulence.noise(fx + 9.4, fy + 3.7, fz + 2.1) * 0.5
+        )
+        .normalize();
       tangent
         .copy(direction)
         .addScaledVector(normal, -direction.dot(normal))
@@ -96,13 +128,26 @@ export const createTrails = (field: THREE.Data3DTexture, mobile: boolean) => {
         normal,
         -(distance(point) - 0.018) * (1 - age) * (1 - age) + age * 0.007
       );
-      for (let end = 0; end < 2; end++) {
-        const vertex = (i * steps + j) * 2 + end;
+      const segmentTangent = point.clone().sub(previous).normalize();
+      const first = (i * steps + j) * 4;
+      for (let corner = 0; corner < 4; corner++) {
+        const vertex = first + corner,
+          end = corner >= 2;
         (end ? point : previous).toArray(positions, vertex * 3);
         (end ? normal : previousNormal).toArray(normals, vertex * 3);
+        segmentTangent.toArray(tangents, vertex * 3);
         seeds[vertex] = randomSeed;
-        ages[vertex] = (j + end) / steps;
+        ages[vertex] = (j + (end ? 1 : 0)) / steps;
+        sides[vertex] = corner % 2 === 0 ? -1 : 1;
       }
+      indices.push(
+        first,
+        first + 1,
+        first + 2,
+        first + 1,
+        first + 3,
+        first + 2
+      );
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -110,5 +155,8 @@ export const createTrails = (field: THREE.Data3DTexture, mobile: boolean) => {
   geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
   geometry.setAttribute("aAge", new THREE.BufferAttribute(ages, 1));
+  geometry.setAttribute("aSide", new THREE.BufferAttribute(sides, 1));
+  geometry.setAttribute("aTangent", new THREE.BufferAttribute(tangents, 3));
+  geometry.setIndex(indices);
   return geometry;
 };

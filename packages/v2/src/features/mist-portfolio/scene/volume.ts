@@ -1,13 +1,23 @@
 import * as THREE from "three";
 
 export const loadVolume = async () => {
-  const response = await fetch("/assets/mist/sunameri-volume.bin");
+  const compressed = typeof DecompressionStream !== "undefined";
+  const response = await fetch(
+    `/assets/mist/sunameri-volume.bin${compressed ? ".gz" : ""}`
+  );
   if (!response.ok) throw new Error("Mist volume unavailable");
-  const data = new Uint8Array(await response.arrayBuffer());
-  if (data.byteLength !== 96 * 80 * 128 * 2)
+  if (!response.body) throw new Error("Empty mist volume");
+  const buffer = compressed
+    ? await new Response(
+        response.body.pipeThrough(new DecompressionStream("gzip"))
+      ).arrayBuffer()
+    : await response.arrayBuffer();
+  const data = new Uint16Array(buffer);
+  if (data.byteLength !== 96 * 80 * 128 * 4 * 2)
     throw new Error("Invalid mist volume");
   const field = new THREE.Data3DTexture(data, 96, 80, 128);
-  field.format = THREE.RGFormat;
+  field.format = THREE.RGBAFormat;
+  field.type = THREE.HalfFloatType;
   field.minFilter = field.magFilter = THREE.LinearFilter;
   field.unpackAlignment = 1;
   field.needsUpdate = true;
