@@ -30,6 +30,24 @@ export const loadVolume = async (signal?: AbortSignal) => {
     readVolume("head-smoke", 128 ** 3 * 2, signal),
   ]);
   signal?.throwIfAborted();
+  const smokeResponse = await fetch(
+    "/assets/sunameri-study/smoke-membrane.png",
+    { signal }
+  );
+  if (!smokeResponse.ok) throw new Error("Smoke membrane unavailable");
+  const smokeImage = await createImageBitmap(await smokeResponse.blob(), {
+    imageOrientation: "flipY",
+    premultiplyAlpha: "none",
+    colorSpaceConversion: "none",
+  });
+  if (signal?.aborted) {
+    smokeImage.close();
+    signal.throwIfAborted();
+  }
+  const smokeTexture = new THREE.Texture(smokeImage);
+  smokeTexture.flipY = false;
+  smokeTexture.anisotropy = 4;
+  smokeTexture.needsUpdate = true;
   const data = new Uint16Array(buffer);
   const field = new THREE.Data3DTexture(data, 96, 80, 128);
   field.format = THREE.RGBAFormat;
@@ -58,5 +76,5 @@ export const loadVolume = async (signal?: AbortSignal) => {
   headSmoke.minFilter = headSmoke.magFilter = THREE.LinearFilter;
   headSmoke.unpackAlignment = 1;
   headSmoke.needsUpdate = true;
-  return { field, noise, headSmoke };
+  return { field, noise, headSmoke, smokeTexture, smokeImage };
 };

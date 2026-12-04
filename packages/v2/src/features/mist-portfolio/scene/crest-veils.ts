@@ -36,7 +36,7 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
     ).normalize();
   // Author a few recognizable flows against the fixed reference view, then
   // intersect every guide with the actual sculpt. The result is 3D geometry;
-  // no pixels from the reference are sampled or textured in the scene.
+  // no pixels from the character reference are sampled in the scene.
   const camera = new THREE.PerspectiveCamera(35, 1280 / 720, 0.1, 60);
   camera.position.set(0, 0.4, 12);
   camera.lookAt(0, 0, 0);
@@ -155,24 +155,122 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
       [687, 182],
       [732, 215],
     ],
+    [
+      [452, 340],
+      [508, 297],
+      [565, 266],
+      [627, 240],
+      [686, 239],
+      [739, 265],
+    ],
+    [
+      [462, 358],
+      [520, 326],
+      [579, 305],
+      [635, 284],
+      [691, 277],
+      [748, 278],
+    ],
+    [
+      [490, 350],
+      [553, 327],
+      [613, 309],
+      [669, 298],
+      [723, 285],
+      [760, 270],
+    ],
   ];
+  const selected = [0, 1, 3, 5, 7, 9, 10, 11].map((index) => ({
+    guide: guides[index],
+    opacity: index >= 9 ? 0.55 : 1,
+    lift: 0,
+  }));
+  selected.push(
+    {
+      guide: [
+        [487, 453],
+        [548, 422],
+        [610, 391],
+        [664, 358],
+        [712, 321],
+        [752, 284],
+      ],
+      opacity: 0.22,
+      lift: 0,
+    },
+    {
+      guide: [
+        [330, 385],
+        [400, 337],
+        [476, 297],
+        [552, 261],
+        [620, 243],
+        [685, 245],
+      ],
+      opacity: 0.85,
+      lift: 0,
+    },
+    {
+      guide: [
+        [352, 320],
+        [429, 255],
+        [507, 201],
+        [584, 162],
+        [664, 148],
+        [735, 183],
+      ],
+      opacity: 0.2,
+      lift: 0.35,
+    },
+    {
+      guide: [
+        [404, 274],
+        [472, 228],
+        [539, 185],
+        [611, 150],
+        [682, 160],
+        [739, 199],
+      ],
+      opacity: 0.16,
+      lift: 0.5,
+    }
+  );
+  selected.push({
+    guide: [
+      [733, 199],
+      [756, 236],
+      [770, 271],
+      [756, 318],
+      [718, 361],
+      [680, 392],
+    ],
+    opacity: 0.18,
+    lift: 0,
+  });
   const steps = 96,
     columns = 16;
   const positions: number[] = [],
     normals: number[] = [],
     seeds: number[] = [],
+    opacities: number[] = [],
     ages: number[] = [],
     sides: number[] = [],
     indices: number[] = [];
-  guides.forEach((guide, i) => {
+  selected.forEach(({ guide, opacity, lift: detachedLift }, i) => {
+    // Interpolate in 3D between the surface anchors. Casting every individual
+    // vertex at a grazing silhouette creates jumps between near/far surfaces.
     const curve = new THREE.CatmullRomCurve3(
-      guide.map(([x, y]) => new THREE.Vector3(x, y, 0))
+      guide.map(([x, y]) => intersect(new THREE.Vector3(x, y, 0)))
     );
-    const centers = Array.from({ length: steps + 1 }, (_, j) =>
-      intersect(curve.getPoint(j / steps))
-    );
+    const centers = Array.from({ length: steps + 1 }, (_, j) => {
+      const point = curve.getPoint(j / steps);
+      for (let projection = 0; projection < 3; projection++)
+        point.addScaledVector(gradient(point), -sample(point));
+      return point;
+    });
     const first = positions.length / 3;
-    const seed = 0.24 + (i / guides.length) * 0.56;
+    // Adding a new veil must not rearrange the texture on existing ones.
+    const seed = 0.24 + ((i % 12) / 12) * 0.56;
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
         center = centers[j],
@@ -185,21 +283,32 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
         .crossVectors(normal, tangent)
         .normalize();
       const width =
-        (0.11 + (i % 3) * 0.055) * (0.35 + Math.sin(t * Math.PI) * 0.65);
+        (0.3 + (i % 3) * 0.12) *
+        (0.5 + Math.sin(t * Math.PI) * 0.5) *
+        (detachedLift > 0 ? 1.6 : 1);
       for (let k = 0; k <= columns; k++) {
         const cross = (k / columns) * 2 - 1;
         const point = center.clone().addScaledVector(lateral, cross * width);
         const surfaceNormal = gradient(point);
-        point.addScaledVector(surfaceNormal, -sample(point));
+        for (let projection = 0; projection < 3; projection++)
+          point.addScaledVector(gradient(point), -sample(point));
+        const drift = detachedLift * Math.pow(1 - t, 1.2);
         const lift =
           0.015 +
+          drift +
           (i % 4) * 0.009 +
           Math.sin(t * Math.PI) ** 2 *
             (0.028 + Math.sin(t * 11 + cross * 3.2 + i) * 0.026);
         point.addScaledVector(surfaceNormal, lift);
+        // Vapor peels backward into the wake; a uniform normal offset would
+        // make another concentric outline around the forehead.
+        point.z -= drift * 1.3;
+        point.y += drift * 0.9;
+        point.x += Math.sin(t * 5 + i) * drift * 0.3;
         positions.push(...point.toArray());
         normals.push(...surfaceNormal.toArray());
         seeds.push(seed);
+        opacities.push(opacity);
         ages.push(t);
         sides.push(cross);
         if (j < steps && k < columns) {
@@ -215,6 +324,7 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
     ["position", positions, 3],
     ["normal", normals, 3],
     ["aSeed", seeds, 1],
+    ["aOpacity", opacities, 1],
     ["aAge", ages, 1],
     ["aSide", sides, 1],
   ] as const)

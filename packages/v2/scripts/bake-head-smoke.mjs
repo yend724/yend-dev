@@ -8,7 +8,7 @@ import { Euler, Quaternion, Vector3 } from "three";
 export const bakeHeadSmoke = async (shape) => {
   const size = 128,
     minimum = [-1, -1.1, -1.5],
-    extent = [2, 2.6, 3.25];
+    extent = [2, 2.6, 3.4];
   const density = new Float32Array(size ** 3);
   const bytes = new Uint8Array(size ** 3 * 2);
   const noise = new ImprovedNoise();
@@ -29,7 +29,7 @@ export const bakeHeadSmoke = async (shape) => {
           pz = minimum[2] + ((z + 0.5) / size) * extent[2];
         const [body, tail, fin] = shape(Math.abs(px), py, pz);
         const sdf = blend(blend(body, tail, 0.25), fin, 0.16);
-        if (sdf > 0.13) continue;
+        if (sdf > 0.32) continue;
         const wx = noise.noise(px * 0.65 + 3, py * 0.65, pz * 0.65);
         const wy = noise.noise(px * 0.65, py * 0.65 + 7, pz * 0.65 + 4);
         const wz = noise.noise(px * 0.65 + 8, py * 0.65 + 2, pz * 0.65);
@@ -51,10 +51,18 @@ export const bakeHeadSmoke = async (shape) => {
         const boundary =
           Math.exp(-((sdf / 0.035) ** 2)) *
           (0.25 + sheet * 0.35 + ridge * 0.12);
+        const hazeDistance =
+          sdf + noise.noise(qx * 0.6 + 8, qy * 0.6, qz * 0.6) * 0.04;
+        const haze =
+          Math.exp(-((Math.max(0, hazeDistance) / 0.2) ** 2)) *
+          smooth(sdf, -0.06, 0.04) *
+          smooth(py, 0.25, 0.8) *
+          (0.12 + sheet * 0.08);
         density[(z * size + y) * size + x] =
           (coreMask * 0.48 +
             veilMask * (sheet * 0.1 + ridge * 0.04) +
-            boundary) *
+            boundary +
+            haze) *
           coherence;
       }
   const sample = (x, y, z) => {
@@ -92,21 +100,39 @@ export const bakeHeadSmoke = async (shape) => {
   const light = new Vector3(-0.45, 1, -0.8)
     .normalize()
     .applyQuaternion(rotation.invert());
+  const fillLight = new Vector3(0.9, 0.65, 0.1)
+    .normalize()
+    .applyQuaternion(rotation);
   const step = 0.105;
   const dx = ((light.x * step) / extent[0]) * size,
     dy = ((light.y * step) / extent[1]) * size,
     dz = ((light.z * step) / extent[2]) * size;
+  const fillDx = ((fillLight.x * step) / extent[0]) * size,
+    fillDy = ((fillLight.y * step) / extent[1]) * size,
+    fillDz = ((fillLight.z * step) / extent[2]) * size;
   for (let z = 0; z < size; z++)
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const index = (z * size + y) * size + x,
           d = density[index];
         if (d < 0.001) continue;
-        let depth = 0;
-        for (let i = 1; i <= 18; i++)
+        let depth = 0,
+          fillDepth = 0;
+        for (let i = 1; i <= 18; i++) {
           depth += sample(x + dx * i, y + dy * i, z + dz * i) * step;
+          fillDepth +=
+            sample(x + fillDx * i, y + fillDy * i, z + fillDz * i) * step;
+        }
+        const py = minimum[1] + ((y + 0.5) / size) * extent[1];
+        const pz = minimum[2] + ((z + 0.5) / size) * extent[2];
+        const forehead = smooth(py, 0.25, 0.7) * smooth(pz, 0.95, 1.55);
         bytes[index * 2] = Math.round(clamp(d / 2.25) * 255);
-        bytes[index * 2 + 1] = Math.round(Math.exp(-depth * 5.5) * 255);
+        bytes[index * 2 + 1] = Math.round(
+          clamp(
+            Math.exp(-depth * 5.5) +
+              Math.exp(-fillDepth * 4.5) * forehead * 0.65
+          ) * 255
+        );
       }
   const compressed = gzipSync(bytes, { level: 9 });
   await writeFile(

@@ -24,6 +24,15 @@ const fragmentShader = /* glsl */ `
     float h=max(k-abs(a-b),0.)/k;
     return min(a,b)-h*h*k*.25;
   }
+  float faceAbsorption(vec3 p){
+    vec3 eye=vec3((abs(p.x)-.64)/.1,(p.y-.31)/.09,(p.z-1.05)/.13);
+    float eyeDensity=exp(-dot(eye,eye)*1.7)*.65;
+    float mouthY=-.065+.1*pow(p.x/.62,2.)+.05*exp(-pow((p.x-.05)/.22,2.));
+    float mouthZ=.65+1.03*sqrt(max(0.,1.-pow(p.x/.72,2.)-pow((mouthY-.15)/.7,2.)));
+    float mouth=exp(-pow((p.y-mouthY)/.022,2.)-pow((p.z-mouthZ)/.06,2.));
+    mouth*=max(0.,1.-pow(abs(p.x)/.62,6.))*.45;
+    return max(eyeDensity,mouth);
+  }
   float partDistance(vec3 p,float part){
     if(part<.5)return sampleParts(p).r;
     if(part<1.5)return sampleParts(tailPose(p,-1.,uTime)).g;
@@ -38,7 +47,7 @@ const fragmentShader = /* glsl */ `
     float part=0.,closest=body.r;
     if(tail<closest){part=1.;closest=tail;}
     if(fin<closest){part=2.;closest=fin;}
-    return vec4(blend(blend(body.r,tail,.25),fin,.16),body.a,part,closest);
+    return vec4(blend(blend(body.r,tail,.25),fin,.16),faceAbsorption(p),part,closest);
   }
   vec3 flow(vec3 p) {
     vec3 turbulence=texture(uNoise,p*.065+vec3(0.,-uTime*.001,uTime*.002)).rgb-.5;
@@ -64,7 +73,7 @@ const fragmentShader = /* glsl */ `
       vec3 p=origin+direction*t;
       vec3 q=flow(p);
       vec4 shape=field(q);
-      float stepSize=(shape.x<.14 && q.z>-.8) ? .016 : clamp(abs(shape.x)*.8,.022,.55);
+      float stepSize=(shape.x<.32 && q.z>-1.5) ? .016 : clamp(abs(shape.x)*.8,.022,.55);
       if(shape.x<.28) {
         vec3 uv=q*vec3(.14,.13,.025)+vec3(0.,uTime*.0015,-uTime*.003);
         vec3 warp=texture(uNoise,uv*.43).rgb-.5;
@@ -86,12 +95,12 @@ const fragmentShader = /* glsl */ `
         float illumination=.2+.95*pow(max(0.,normalLight),.7);
         float face=shape.y*(1.-uDissolve*.45)*(.45+.55*coherence);
         vec3 scattering=vec3((core*.32+veil*illumination)/max(core+veil,.001))*(1.-face*.9);
-        vec3 headUv=(q-vec3(-1.,-1.1,-1.5))/vec3(2.,2.6,3.25);
+        vec3 headUv=(q-vec3(-1.,-1.1,-1.5))/vec3(2.,2.6,3.4);
         if(all(greaterThanEqual(headUv,vec3(0.)))&&all(lessThanEqual(headUv,vec3(1.)))){
           vec2 medium=texture(uHeadSmoke,headUv).rg;
-          float headBlend=smoothstep(-.8,0.,q.z);
+          float headBlend=smoothstep(-1.5,-.8,q.z);
           density=mix(density,medium.r*2.25,headBlend);
-          scattering=mix(scattering,vec3(medium.g*1.26+.085)*(1.-face*.45),headBlend);
+          scattering=mix(scattering,vec3(medium.g*1.02+.115)*(1.-face*.45),headBlend);
           float grain=texture(uNoise,q*vec3(.8,.8,.3)+warp*.15).r-.5;
           scattering*=1.+grain*.38*exp(-abs(shape.x)*16.)*headBlend;
         }

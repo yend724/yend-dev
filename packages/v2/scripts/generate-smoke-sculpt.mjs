@@ -64,7 +64,7 @@ const stations = [
   [-1.4, 0.46, 0.76, 0.14, 0.44],
   [-0.75, 0.61, 1.02, 0.08, 0.57],
   [0, 0.7, 1.08, 0.12, 0.67],
-  [0.65, 0.72, 1.05, 0.2, 0.7],
+  [0.65, 0.72, 1.05, 0.15, 0.7],
   [1.05, 0.71, 0.88, 0.26, 0.59],
   [1.28, 0.59, 0.76, 0.27, 0.51],
   [1.47, 0.34, 0.46, 0.23, 0.31],
@@ -94,12 +94,12 @@ const shape = (x, y, z) => {
   const ry = Math.max(0.01, profile(z, y < cy ? 4 : 2));
   // A true ellipsoidal end cap has a round nose. Interpolating a radius
   // down to zero with a finite slope would produce a cone at the forehead.
-  const capHeight = y < 0.2 ? 0.7 : 1.05;
+  const capHeight = y < 0.15 ? 0.7 : 1.05;
   const capX = x / 0.72,
-    capY = (y - 0.2) / capHeight,
-    capZ = (z - 0.65) / 0.93;
+    capY = (y - 0.15) / capHeight,
+    capZ = (z - 0.65) / 1.03;
   const k0 = Math.hypot(capX, capY, capZ);
-  const k1 = Math.hypot(capX / 0.72, capY / capHeight, capZ / 0.93);
+  const k1 = Math.hypot(capX / 0.72, capY / capHeight, capZ / 1.03);
   const cap = (k0 * (k0 - 1)) / Math.max(k1, 0.0001);
   const trunk =
     z > 0.65
@@ -140,19 +140,31 @@ for (let z = 0; z < dimensions[2]; z++)
       const py = minimum[1] + ((y + 0.5) / dimensions[1]) * extent[1];
       const pz = minimum[2] + ((z + 0.5) / dimensions[2]) * extent[2];
       const parts = shape(px, py, pz);
-      const eye = Math.exp(
-        -(
-          ((Math.abs(px) - 0.64) / 0.1) ** 2 +
-          ((py - 0.31) / 0.09) ** 2 +
-          ((pz - 1.05) / 0.13) ** 2
-        ) * 1.7
-      );
-      const mouthZ = 1.565 - 0.28 * (px / 0.48) ** 2;
-      const mouthY = 0;
+      const eye =
+        0.65 *
+        Math.exp(
+          -(
+            ((Math.abs(px) - 0.64) / 0.1) ** 2 +
+            ((py - 0.31) / 0.09) ** 2 +
+            ((pz - 1.05) / 0.13) ** 2
+          ) * 1.7
+        );
+      const mouthY =
+        -0.065 +
+        0.1 * (px / 0.62) ** 2 +
+        0.05 * Math.exp(-(((px - 0.05) / 0.22) ** 2));
+      const mouthZ =
+        0.65 +
+        1.03 *
+          Math.sqrt(
+            Math.max(0, 1 - (px / 0.72) ** 2 - ((mouthY - 0.15) / 0.7) ** 2)
+          );
       const mouth =
-        Math.exp(-(((py - mouthY) / 0.035) ** 2 + ((pz - mouthZ) / 0.1) ** 2)) *
-        Math.max(0, 1 - (Math.abs(px) / 0.48) ** 4) *
-        0.3;
+        Math.exp(
+          -(((py - mouthY) / 0.022) ** 2 + ((pz - mouthZ) / 0.06) ** 2)
+        ) *
+        Math.max(0, 1 - (Math.abs(px) / 0.62) ** 6) *
+        0.45;
       const index = ((z * dimensions[1] + y) * dimensions[0] + x) * 4;
       for (let part = 0; part < 3; part++)
         bytes[index + part] = DataUtils.toHalfFloat(clamp(parts[part], -1, 1));

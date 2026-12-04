@@ -39,7 +39,10 @@ export const createSculptStudy = async (
       uFluidTexel: { value: new THREE.Vector2(1 / 384, 1 / 256) },
     },
     vertexShader: fogVertex,
-    fragmentShader: fogFragment,
+    fragmentShader: fogFragment.replace(
+      "vec3(.025+cloud*.035",
+      "vec3(.045+cloud*.035"
+    ),
     depthWrite: false,
     depthTest: false,
   });
@@ -55,7 +58,7 @@ export const createSculptStudy = async (
       .replace("(1.-head*.6)", "(1.-head*.995)")
       .replace(
         "smoothstep(.7,1.65,position.z)",
-        "smoothstep(-.4,.4,position.z)"
+        "smoothstep(-1.6,-.8,position.z)"
       ),
     fragmentShader: trailFragment,
     transparent: true,
@@ -76,7 +79,12 @@ export const createSculptStudy = async (
     trails.frustumCulled = false;
     trails.renderOrder = 2;
     group.add(trails);
-    const headVeils = createHeadVeils(crestGeometry, volume.noise, shared);
+    const headVeils = createHeadVeils(
+      crestGeometry,
+      volume.noise,
+      volume.smokeTexture,
+      shared
+    );
     headVeils.mesh.visible = true;
     group.add(headVeils.mesh);
     scene.add(group);
@@ -150,6 +158,8 @@ export const createSculptStudy = async (
       volume.field.dispose();
       volume.noise.dispose();
       volume.headSmoke.dispose();
+      volume.smokeTexture.dispose();
+      volume.smokeImage.close();
       trailsGeometry.dispose();
       crestGeometry.dispose();
       trailsMaterial.dispose();
