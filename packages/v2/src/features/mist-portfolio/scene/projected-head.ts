@@ -185,17 +185,34 @@ export const createProjectedHead = (
         if(interval.y>interval.x){
           float t=interval.x;
           float closestT=t;
+          float previousT=t;
           for(int i=0;i<280;i++){
             vec3 p=uOrigin+ray*t;
             float d=bodyDistance(distanceField,p);
             if(smoothSurface&&d<.2)d=smoothBodyDistance(distanceField,p);
             if(d<closest){closest=d;surface=p;closestT=t;}
-            if(d<.002)break;
+            if(d<(smoothSurface?0.:.002)){
+              if(smoothSurface){
+                // Resolve the ray/surface intersection rather than retaining
+                // the last marching step: its changing step count creates
+                // concentric depth bands that become visible on rotation.
+                float a=previousT,b=t;
+                for(int root=0;root<14;root++){
+                  float mid=(a+b)*.5;
+                  if(smoothBodyDistance(distanceField,uOrigin+ray*mid)>0.)a=mid;
+                  else b=mid;
+                }
+                surface=uOrigin+ray*((a+b)*.5);
+                closest=0.;
+              }
+              break;
+            }
+            previousT=t;
             t+=clamp(d*.65,.004,.09);
             if(t>interval.y)break;
           }
           // Refine missed rays instead of quantizing vapor to march samples.
-          if(closest>.002&&closest<.65){
+          if(closest>(smoothSurface?0.:.002)&&closest<.65){
             float a=max(interval.x,closestT-.12);
             float b=min(interval.y,closestT+.12);
             for(int refinement=0;refinement<14;refinement++){
@@ -235,6 +252,56 @@ export const createProjectedHead = (
     renderer.setRenderTarget(previousTarget);
     calibrationGeometry.dispose();
     calibrationMaterial.dispose();
+  }
+  // Regularize reference-ray depth around the silhouette. A smoke volume
+  // has a gradual depth transition; an opaque first-hit surface has an
+  // infinite slope at the horizon and folds into a second contour on turns.
+  // Only placement is filtered. The source density and coverage stay intact.
+  const filteredSurface = referenceSurface.clone();
+  const depthGeometry = new THREE.PlaneGeometry(2, 2);
+  const depthMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uInput: { value: referenceSurface.texture },
+      uDirection: { value: new THREE.Vector2(1 / referenceSurface.width, 0) },
+      uOrigin: { value: pose.origin },
+    },
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uInput;
+      uniform vec2 uDirection;
+      uniform vec3 uOrigin;
+      varying vec2 vUv;
+      void main(){
+        vec4 center=texture2D(uInput,vUv);
+        float depth=0.,total=0.;
+        for(int i=-4;i<=4;i++){
+          vec4 samplePoint=texture2D(uInput,vUv+uDirection*float(i));
+          float weight=exp(-float(i*i)/8.)*smoothstep(0.,.01,samplePoint.a);
+          depth+=length(samplePoint.xyz-uOrigin)*weight;
+          total+=weight;
+        }
+        vec3 p=center.xyz;
+        if(total>.0001)p=uOrigin+normalize(p-uOrigin)*(depth/total);
+        gl_FragColor=vec4(p,center.a);
+      }
+    `,
+  });
+  const depthScene = new THREE.Scene();
+  depthScene.add(new THREE.Mesh(depthGeometry, depthMaterial));
+  try {
+    renderer.setRenderTarget(filteredSurface);
+    renderer.render(depthScene, new THREE.Camera());
+    depthMaterial.uniforms.uInput.value = filteredSurface.texture;
+    depthMaterial.uniforms.uDirection.value.set(0, 1 / referenceSurface.height);
+    renderer.setRenderTarget(referenceSurface);
+    renderer.render(depthScene, new THREE.Camera());
+  } finally {
+    renderer.setRenderTarget(previousTarget);
+    filteredSurface.dispose();
+    depthGeometry.dispose();
+    depthMaterial.dispose();
   }
   // Each sample is a small translucent 3D smoke splat. Its depth comes from
   // the sculpt; density comes from the reference. White optical densities can
@@ -297,8 +364,23 @@ export const createProjectedHead = (
       attribute vec2 aReference;
       varying vec2 vSplat;
       varying float vDensity;
+      // Smooth the position field itself, not the reference density. Four
+      // bilinear taps reconstruct a cubic B-spline with continuous tangents.
+      vec4 referenceSurface(vec2 uv){
+        vec2 grid=uv/uSurfaceTexel-.5;
+        vec2 cell=floor(grid),f=fract(grid),one=1.-f;
+        vec2 w0=one*one*one/6.;
+        vec2 w1=(3.*f*f*f-6.*f*f+4.)/6.;
+        vec2 w2=(-3.*f*f*f+3.*f*f+3.*f+1.)/6.;
+        vec2 w3=f*f*f/6.;
+        vec2 low=w0+w1,high=w2+w3;
+        vec2 a=(cell-.5+w1/low)*uSurfaceTexel;
+        vec2 b=(cell+1.5+w3/high)*uSurfaceTexel;
+        return mix(mix(texture2D(uReferenceSurface,a),texture2D(uReferenceSurface,vec2(b.x,a.y)),high.x),
+                   mix(texture2D(uReferenceSurface,vec2(a.x,b.y)),texture2D(uReferenceSurface,b),high.x),high.y);
+      }
       void main(){
-        vec4 surface=texture2D(uReferenceSurface,aReference);
+        vec4 surface=referenceSurface(aReference);
         vec3 p=surface.xyz;
         float alpha=clamp((texture2D(uReference,aReference).r-.067)/.933,0.,.995);
         vDensity=-log(1.-alpha)*surface.a;
@@ -315,8 +397,8 @@ export const createProjectedHead = (
         float radius=reference.w*uReferencePixelSize*uSmokeSigma*3.;
         float scale=length(modelMatrix[0].xyz);
         vec4 center=modelViewMatrix*vec4(p,1.);
-        vec3 du=texture2D(uReferenceSurface,aReference+vec2(uSurfaceTexel.x,0.)).xyz-surface.xyz;
-        vec3 dv=texture2D(uReferenceSurface,aReference+vec2(0.,uSurfaceTexel.y)).xyz-surface.xyz;
+        vec3 du=referenceSurface(aReference+vec2(uSurfaceTexel.x,0.)).xyz-surface.xyz;
+        vec3 dv=referenceSurface(aReference+vec2(0.,uSurfaceTexel.y)).xyz-surface.xyz;
         // A grazing reference ray cannot constrain depth tightly. Give that
         // boundary genuine 3D vapor thickness instead of exposing the edge of
         // a single-view reconstruction when viewed from another direction.
