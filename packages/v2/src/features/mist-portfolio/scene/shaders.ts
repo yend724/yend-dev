@@ -181,3 +181,30 @@ export const fogFragment = /* glsl */ `
     gl_FragColor=vec4(color,1.);
   }
 `;
+
+// Full-page water currents, visible as a faint suspended tracer. Only the
+// fluid solver transports it; the low-contrast depth underneath stays still.
+export const pageFogFragment = /* glsl */ `
+  ${noise}
+  uniform float uTime;
+  uniform float uAspect;
+  uniform sampler2D uFluid;
+  uniform vec2 uFluidTexel;
+  varying vec2 vUv;
+  void main(){
+    vec2 p=vUv*vec2(uAspect,1.);
+    float a=fbm(vec3(p*1.7,0.));
+    float b=fbm(vec3(p*3.2+a*.8,6.));
+    float cloud=smoothstep(.25,.8,a*.65+b*.35);
+    float dye=texture2D(uFluid,vUv).r*.4;
+    dye+=texture2D(uFluid,vUv+vec2(uFluidTexel.x,0.)).r*.15;
+    dye+=texture2D(uFluid,vUv-vec2(uFluidTexel.x,0.)).r*.15;
+    dye+=texture2D(uFluid,vUv+vec2(0.,uFluidTexel.y)).r*.15;
+    dye+=texture2D(uFluid,vUv-vec2(0.,uFluidTexel.y)).r*.15;
+    float haze=1.-exp(-dye*5.);
+    float reading=(1.-smoothstep(.18,.6,vUv.y))*(1.-smoothstep(.15,.65,vUv.x));
+    if(uAspect<.8)reading=1.-smoothstep(.2,.65,vUv.y);
+    float light=.023+cloud*.031+haze*.13*(1.-reading*.45);
+    gl_FragColor=vec4(vec3(light),1.);
+  }
+`;

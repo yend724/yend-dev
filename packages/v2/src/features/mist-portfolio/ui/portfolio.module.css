@@ -156,6 +156,9 @@
 .thumbnail:hover img {
   transform: scale(1.025);
 }
+.portfolio .thumbnail:hover {
+  opacity: 1;
+}
 .workCopy {
   padding: 0;
 }

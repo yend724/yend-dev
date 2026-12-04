@@ -1,9 +1,8 @@
 import * as THREE from "three";
 
 import { createFluid } from "./fluid";
-import { tailPosition } from "./motion";
 import {
-  fogFragment,
+  pageFogFragment,
   fogVertex,
   volumeFragment,
   volumeVertex,
@@ -12,7 +11,6 @@ import {
 } from "./shaders";
 import { createTrails } from "./trails";
 import { loadVolume } from "./volume";
-import { createWake } from "./wake";
 
 export type MistScene = {
   dispose: () => void;
@@ -79,7 +77,7 @@ export const createMistScene = async (
   const fogMaterial = new THREE.ShaderMaterial({
     uniforms: fogUniforms,
     vertexShader: fogVertex,
-    fragmentShader: fogFragment,
+    fragmentShader: pageFogFragment,
     depthTest: false,
     depthWrite: false,
   });
@@ -147,15 +145,14 @@ export const createMistScene = async (
   backdrop.frustumCulled = false;
   backdrop.renderOrder = -3;
   scene.add(backdrop);
-  const wake = createWake(shared.uTime, window.innerWidth < 761);
-  scene.add(wake.mesh);
   const fluid = createFluid(renderer, window.innerWidth / window.innerHeight);
   if (fluid) {
     fogUniforms.uFluid.value = fluid.texture;
     fogUniforms.uFluidTexel.value.copy(fluid.texel);
   }
   const projected = new THREE.Vector3();
-  const tailUv = new THREE.Vector2(),
+  const headUv = new THREE.Vector2(),
+    bodyUv = new THREE.Vector2(),
     pointerUv = new THREE.Vector2();
   const worldLight = new THREE.Vector3(-0.4, 1, 0.6).normalize();
   const inverseRotation = new THREE.Quaternion();
@@ -169,7 +166,6 @@ export const createMistScene = async (
     volume.noise.dispose();
     atmosphereTarget.dispose();
     composite.dispose();
-    wake.dispose();
     fluid?.dispose();
     renderer.dispose();
   };
@@ -212,6 +208,7 @@ export const createMistScene = async (
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     fogUniforms.uAspect.value = camera.aspect;
+    fluid?.setAspect(camera.aspect);
     const top = (id: string) =>
       (document.getElementById(id)?.getBoundingClientRect().top ?? 0) +
       window.scrollY -
@@ -309,17 +306,22 @@ export const createMistScene = async (
     inverseRotation.copy(group.quaternion).invert();
     uniforms.uLight.value.copy(worldLight).applyQuaternion(inverseRotation);
     if (!paused) {
-      wake.update(elapsed, group.matrixWorld);
-      tailPosition(elapsed, projected)
+      // The whole body displaces water carrying a faint tracer. No dye is
+      // emitted from the tail and no persistent wake ribbons are drawn.
+      projected.set(0, 0.25, 1).applyMatrix4(group.matrixWorld).project(camera);
+      headUv.set(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
+      projected
+        .set(0, 0.15, -2)
         .applyMatrix4(group.matrixWorld)
         .project(camera);
-      tailUv.set(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
+      bodyUv.set(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
       pointerUv.set(pointerX + 0.5, pointerY + 0.5);
       if (fluid)
         fogUniforms.uFluid.value = fluid.step(
           delta,
           elapsed,
-          tailUv,
+          headUv,
+          bodyUv,
           pointerUv
         );
     }

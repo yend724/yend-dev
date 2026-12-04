@@ -2,8 +2,8 @@ import * as THREE from "three";
 
 import { fogVertex, noise } from "./shaders";
 
-// A small velocity/pressure simulation moves the ambient tracer independently of the character.
-// It is deliberately separate from the high-resolution HTML and fine 3D smoke filaments.
+// Incompressible water flow, made visible by a faint suspended tracer.
+// The body displaces the water; it does not emit smoke or add buoyancy.
 export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
   if (!renderer.extensions.has("EXT_color_buffer_float")) return null;
   const width = aspect < 1 ? 96 : 144,
@@ -36,6 +36,7 @@ export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
   const velocity = pair(),
     pressure = pair(),
     dye = pair(dyeWidth, dyeHeight);
+  const reservoir = target(dyeWidth, dyeHeight);
   const curl = target(),
     divergence = target();
   const swap = (p: ReturnType<typeof pair>) => {
@@ -44,6 +45,7 @@ export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
   const uniforms = {
     uVelocity: { value: velocity.read.texture },
     uSource: { value: dye.read.texture },
+    uReservoir: { value: reservoir.texture },
     uPressure: { value: pressure.read.texture },
     uCurl: { value: curl.texture },
     uDivergence: { value: divergence.texture },
@@ -51,14 +53,16 @@ export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
     uDt: { value: 0.016 },
     uTime: { value: 0 },
     uAspect: { value: aspect },
-    uTail: { value: new THREE.Vector2(0.7, 0.6) },
-    uKick: { value: new THREE.Vector2() },
+    uHead: { value: new THREE.Vector2(0.7, 0.6) },
+    uBody: { value: new THREE.Vector2(0.5, 0.5) },
+    uHeadKick: { value: new THREE.Vector2() },
+    uBodyKick: { value: new THREE.Vector2() },
     uPointer: { value: new THREE.Vector2(0.5, 0.5) },
     uPointerKick: { value: new THREE.Vector2() },
   };
   const header = /* glsl */ `
-    uniform sampler2D uVelocity,uSource,uPressure,uCurl,uDivergence;
-    uniform vec2 uTexel,uTail,uKick,uPointer,uPointerKick;
+    uniform sampler2D uVelocity,uSource,uPressure,uCurl,uDivergence,uReservoir;
+    uniform vec2 uTexel,uHead,uBody,uHeadKick,uBodyKick,uPointer,uPointerKick;
     uniform float uDt,uTime,uAspect;
     varying vec2 vUv;
     float spot(vec2 centre,float radius){vec2 d=(vUv-centre)*vec2(uAspect,1.);return exp(-dot(d,d)/radius);}
@@ -75,9 +79,16 @@ export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
     void main(){
       vec2 v=texture2D(uVelocity,vUv).xy;
       v=texture2D(uVelocity,vUv-uDt*v*uTexel).xy*exp(-uDt*.24);
-      vec2 jet=vec2(6.,-3.)*spot(vec2(.08,.78),.035)-vec2(5.,-2.)*spot(vec2(.92,.18),.035);
-      jet+=vec2(sin(vUv.y*7.+uTime*.12),cos(vUv.x*8.-uTime*.1))*.32;
-      v+=uDt*(jet+uKick*spot(uTail,.006)*2.+uPointerKick*spot(uPointer,.012)*1.5);
+      vec2 jet=vec2(.65+.45*cos(vUv.y*6.-uTime*.07),.25*sin(vUv.x*4.+uTime*.05));
+      vec2 metric=vec2(uAspect,1.);
+      vec2 axis=(uHead-uBody)*metric;
+      float along=clamp(dot((vUv-uBody)*metric,axis)/max(dot(axis,axis),.0001),0.,1.);
+      vec2 centre=mix(uBody,uHead,along);
+      float body=spot(centre,.018);
+      vec2 normal=vec2(-axis.y,axis.x)/max(length(axis),.001);
+      vec2 displacement=mix(uBodyKick,uHeadKick,along);
+      displacement+=normal*sin(uTime*1.05-along*2.)*1.6/metric;
+      v+=uDt*(jet+displacement*body+uPointerKick*spot(uPointer,.024)*.35);
       gl_FragColor=vec4(clamp(v,vec2(-60.),vec2(60.)),0.,1.);
     }
   `);
@@ -122,23 +133,32 @@ export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
       gl_FragColor=vec4(v,0.,1.);
     }
   `);
+  const ambient =
+    noise +
+    /* glsl */ `
+    float ambientDensity(vec2 uv){
+      vec2 p=uv*vec2(uAspect,1.);
+      vec2 q=vec2(fbm(vec3(p*1.6,1.)),fbm(vec3(p*1.6,7.)));
+      float f=fbm(vec3(p*vec2(1.8,3.4)+q*1.8,4.));
+      float folds=exp(-pow((f-.52)*16.,2.));
+      return .012+folds*.065*(.4+.6*fbm(vec3(p*6.,2.)));
+    }
+  `;
   const dyePass = material(/* glsl */ `
     void main(){
       vec2 velocity=texture2D(uVelocity,vUv).xy;
-      float d=texture2D(uSource,vUv-velocity*uTexel*uDt).r*exp(-uDt*.085);
-      d+=uDt*(spot(uTail,.003)*.22+spot(vec2(.08,.78),.012)*.06+spot(vec2(.92,.18),.012)*.06);
-      gl_FragColor=vec4(min(d,.5),0.,0.,1.);
+      float d=texture2D(uSource,vUv-velocity*uTexel*uDt).r;
+      // Restore a faint distributed reservoir, rather than injecting smoke
+      // at the character. Its motion only transports what is already here.
+      d=mix(d,texture2D(uReservoir,vUv).r,1.-exp(-uDt*.035));
+      gl_FragColor=vec4(clamp(d,0.,.12),0.,0.,1.);
     }
   `);
   const seed = material(
-    noise +
+    ambient +
       /* glsl */ `
     void main(){
-      vec2 p=vUv*vec2(uAspect,1.);
-      vec2 q=vec2(fbm(vec3(p*2.5,1.)),fbm(vec3(p*2.5,7.)));
-      float f=fbm(vec3(p*vec2(2.,5.)+q*2.5,4.));
-      float d=exp(-pow((f-.54)*42.,2.))*.065*(.3+.7*fbm(vec3(p*8.,2.)));
-      gl_FragColor=vec4(d,0.,0.,1.);
+      gl_FragColor=vec4(ambientDensity(vUv),0.,0.,1.);
     }
   `
   );
@@ -172,41 +192,63 @@ export const createFluid = (renderer: THREE.WebGLRenderer, aspect: number) => {
     renderer.clear();
   }
   render(seed, dye.read);
+  render(seed, reservoir);
   renderer.setClearColor(clear, alpha);
   renderer.setRenderTarget(previousTarget);
-  const lastTail = new THREE.Vector2(),
+  const lastHead = new THREE.Vector2(),
+    lastBody = new THREE.Vector2(),
     lastPointer = new THREE.Vector2();
   let initialized = false;
   return {
     texture: dye.read.texture,
     texel: new THREE.Vector2(1 / dyeWidth, 1 / dyeHeight),
+    setAspect: (value: number) => {
+      if (Math.abs(uniforms.uAspect.value - value) < 0.001) return;
+      uniforms.uAspect.value = value;
+      initialized = false;
+      const previousTarget = renderer.getRenderTarget();
+      try {
+        render(seed, reservoir);
+      } finally {
+        renderer.setRenderTarget(previousTarget);
+      }
+    },
     step: (
       dt: number,
       time: number,
-      tail: THREE.Vector2,
+      head: THREE.Vector2,
+      body: THREE.Vector2,
       pointer: THREE.Vector2
     ) => {
       const delta = Math.min(0.033, Math.max(0.001, dt));
       uniforms.uDt.value = delta;
       uniforms.uTime.value = time;
       if (!initialized) {
-        lastTail.copy(tail);
+        lastHead.copy(head);
+        lastBody.copy(body);
         lastPointer.copy(pointer);
         initialized = true;
       }
-      uniforms.uKick.value
-        .copy(tail)
-        .sub(lastTail)
-        .multiplyScalar(90 / delta)
-        .clampLength(0, 45);
+      uniforms.uHeadKick.value
+        .copy(head)
+        .sub(lastHead)
+        .multiplyScalar(60 / delta)
+        .clampLength(0, 18);
+      uniforms.uBodyKick.value
+        .copy(body)
+        .sub(lastBody)
+        .multiplyScalar(60 / delta)
+        .clampLength(0, 18);
       uniforms.uPointerKick.value
         .copy(pointer)
         .sub(lastPointer)
         .multiplyScalar(100 / delta)
         .clampLength(0, 40);
-      uniforms.uTail.value.copy(tail);
+      uniforms.uHead.value.copy(head);
+      uniforms.uBody.value.copy(body);
       uniforms.uPointer.value.copy(pointer);
-      lastTail.copy(tail);
+      lastHead.copy(head);
+      lastBody.copy(body);
       lastPointer.copy(pointer);
       uniforms.uVelocity.value = velocity.read.texture;
       render(advect, velocity.write);
