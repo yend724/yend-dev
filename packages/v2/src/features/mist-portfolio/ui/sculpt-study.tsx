@@ -64,10 +64,10 @@ export const SculptStudy = () => {
   }, []);
   return (
     <main className={styles.study} data-study-ready={ready}>
-      <h1 className={styles.srOnly}>煙のスナメリ — 3方向の造形</h1>
+      <h1 className={styles.srOnly}>煙のスナメリ — 造形スタディ</h1>
       <canvas
         ref={canvas}
-        aria-label="正面寄り・後方・背中から見た、煙でできたスナメリ"
+        aria-label="煙の濃淡と立体形状を比較する、3Dのスナメリ"
         role="img"
       />
       {failed && (

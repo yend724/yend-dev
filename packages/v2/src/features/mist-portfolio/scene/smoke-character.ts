@@ -9,6 +9,7 @@ const fragmentShader = /* glsl */ `
   uniform sampler3D uHeadSmoke;
   uniform vec3 uCamera;
   uniform vec3 uLight;
+  uniform float uReferenceHead;
   ${articulation}
   uniform float uDissolve;
   varying vec3 vLocal;
@@ -72,6 +73,13 @@ const fragmentShader = /* glsl */ `
     for(int i=0;i<220;i++) {
       vec3 p=origin+direction*t;
       vec3 q=flow(p);
+      // The reference-volume pass replaces this region completely. Avoid
+      // integrating a second dense medium only to multiply it by zero.
+      if(uReferenceHead>.5&&q.z>-.65){
+        t+=.04;
+        if(t>far)break;
+        continue;
+      }
       vec4 shape=field(q);
       float stepSize=(shape.x<.32 && q.z>-1.5) ? .016 : clamp(abs(shape.x)*.8,.022,.55);
       if(shape.x<.28) {
@@ -104,6 +112,9 @@ const fragmentShader = /* glsl */ `
           float grain=texture(uNoise,q*vec3(.8,.8,.3)+warp*.15).r-.5;
           scattering*=1.+grain*.38*exp(-abs(shape.x)*16.)*headBlend;
         }
+        float reference=smoothstep(-1.5,-.65,q.z)*uReferenceHead;
+        density*=1.-reference;
+        face*=1.-reference;
         float extinction=density+face*1.35;
         float alpha=1.-exp(-extinction*stepSize*3.);
         radiance+=transmission*alpha*scattering*density/max(extinction,.001);
@@ -124,7 +135,8 @@ export const createSmokeCharacter = (
   field: THREE.Data3DTexture,
   texture: THREE.Data3DTexture,
   headSmoke: THREE.Data3DTexture,
-  shared: { uTime: { value: number }; uDissolve: { value: number } }
+  shared: { uTime: { value: number }; uDissolve: { value: number } },
+  referenceHead = false
 ) => {
   const geometry = new THREE.BoxGeometry(6.4, 7.4, 8);
   geometry.translate(0, 0.3, -0.8);
@@ -135,6 +147,7 @@ export const createSmokeCharacter = (
     uHeadSmoke: { value: headSmoke },
     uCamera: { value: new THREE.Vector3() },
     uLight: { value: new THREE.Vector3() },
+    uReferenceHead: { value: referenceHead ? 1 : 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
