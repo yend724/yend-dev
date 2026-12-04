@@ -154,6 +154,7 @@ export const createSculptStudy = async (
     previous = now;
     shared.uTime.value = elapsed;
     renderer.render(scene, camera);
+    subjects.forEach(({ projectedHead }) => projectedHead?.render(camera));
     if (!paused && !document.hidden) frame = requestAnimationFrame(render);
   };
   const visibility = () => {
