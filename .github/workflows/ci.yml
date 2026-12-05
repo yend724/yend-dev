@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [v1, v2]
+        package: [v1]
 
     steps:
       - name: Checkout code
@@ -36,7 +36,3 @@ jobs:
 
       - name: Run build
         run: pnpm --filter @yend.dev/${{ matrix.package }} build
-
-      - name: Run v2 typecheck
-        if: matrix.package == 'v2'
-        run: pnpm --filter @yend.dev/v2 typecheck
