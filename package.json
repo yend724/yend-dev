@@ -12,12 +12,7 @@
     "build:v1": "pnpm --filter v1 build",
     "start:v1": "pnpm --filter v1 start",
     "lint:v1": "pnpm --filter v1 lint",
-    "release:v1": "pnpm --filter v1 release",
-    "dev:v2": "pnpm --filter v2 dev",
-    "build:v2": "pnpm --filter v2 build",
-    "start:v2": "pnpm --filter v2 start",
-    "lint:v2": "pnpm --filter v2 lint",
-    "typecheck:v2": "pnpm --filter v2 typecheck"
+    "release:v1": "pnpm --filter v1 release"
   },
   "packageManager": "pnpm@12.23.0"
 }
