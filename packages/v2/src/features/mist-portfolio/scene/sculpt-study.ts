@@ -2,7 +2,6 @@ import * as THREE from "three";
 
 import { createCrestVeils } from "./crest-veils";
 import { createHeadVeils } from "./head-veils";
-import { createProjectedHead, loadProjectedHead } from "./projected-head";
 import { createSculptTrails } from "./sculpt-trails";
 import { loadVolume } from "./sculpt-volume";
 import { fogFragment, fogVertex, trailFragment, trailVertex } from "./shaders";
@@ -24,19 +23,15 @@ export const createSculptStudy = async (
   camera.position.set(0, 0.4, 12);
   camera.lookAt(0, 0, 0);
   const query = new URLSearchParams(window.location.search);
-  const referenceMode = query.get("material") === "reference";
+  const triptych = query.get("view") === "triptych";
   const requestedYaw = Number(query.get("yaw") ?? 0);
   const yaw = Number.isFinite(requestedYaw)
     ? THREE.MathUtils.clamp(requestedYaw, -180, 180)
     : 0;
   let volume;
-  let projectedSource:
-    Awaited<ReturnType<typeof loadProjectedHead>> | undefined;
   try {
-    if (referenceMode) projectedSource = await loadProjectedHead(signal);
     volume = await loadVolume(signal);
   } catch (error) {
-    projectedSource?.dispose();
     renderer.dispose();
     throw error;
   }
@@ -77,14 +72,13 @@ export const createSculptStudy = async (
     depthTest: false,
     blending: THREE.AdditiveBlending,
   });
-  const subjects = Array.from({ length: referenceMode ? 1 : 3 }, () => {
+  const subjects = Array.from({ length: triptych ? 3 : 1 }, () => {
     const group = new THREE.Group();
     const smoke = createSmokeCharacter(
       volume.field,
       volume.noise,
       volume.headSmoke,
-      shared,
-      referenceMode
+      shared
     );
     group.add(smoke.mesh);
     const trails = new THREE.Mesh(trailsGeometry, trailsMaterial);
@@ -97,14 +91,9 @@ export const createSculptStudy = async (
       volume.smokeTexture,
       shared
     );
-    headVeils.mesh.visible = !referenceMode;
     group.add(headVeils.mesh);
-    const projectedHead = projectedSource
-      ? createProjectedHead(projectedSource, volume.field, shared, renderer)
-      : undefined;
-    if (projectedHead) group.add(projectedHead.mesh);
     scene.add(group);
-    return { group, smoke, headVeils, projectedHead };
+    return { group, smoke, headVeils };
   });
   let frame = 0,
     previous = 0,
@@ -138,7 +127,7 @@ export const createSculptStudy = async (
       group.quaternion.premultiply(
         new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), rz)
       );
-      if (referenceMode && i === 0)
+      if (i === 0)
         group.quaternion.multiply(
           new THREE.Quaternion().setFromAxisAngle(
             new THREE.Vector3(0, 1, 0),
@@ -154,7 +143,6 @@ export const createSculptStudy = async (
     previous = now;
     shared.uTime.value = elapsed;
     renderer.render(scene, camera);
-    subjects.forEach(({ projectedHead }) => projectedHead?.render(camera));
     if (!paused && !document.hidden) frame = requestAnimationFrame(render);
   };
   const visibility = () => {
@@ -179,14 +167,12 @@ export const createSculptStudy = async (
       subjects.forEach((s) => {
         s.smoke.dispose();
         s.headVeils.dispose();
-        s.projectedHead?.dispose();
       });
       volume.field.dispose();
       volume.noise.dispose();
       volume.headSmoke.dispose();
       volume.smokeTexture.dispose();
       volume.smokeImage.close();
-      projectedSource?.dispose();
       trailsGeometry.dispose();
       crestGeometry.dispose();
       trailsMaterial.dispose();

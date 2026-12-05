@@ -59,7 +59,7 @@ export const bakeHeadSmoke = async (shape) => {
           smooth(py, 0.25, 0.8) *
           (0.12 + sheet * 0.08);
         density[(z * size + y) * size + x] =
-          (coreMask * 0.48 +
+          (coreMask * 0.34 +
             veilMask * (sheet * 0.1 + ridge * 0.04) +
             boundary +
             haze) *

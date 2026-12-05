@@ -141,7 +141,7 @@ for (let z = 0; z < dimensions[2]; z++)
       const pz = minimum[2] + ((z + 0.5) / dimensions[2]) * extent[2];
       const parts = shape(px, py, pz);
       const eye =
-        0.65 *
+        0.32 *
         Math.exp(
           -(
             ((Math.abs(px) - 0.64) / 0.1) ** 2 +
@@ -161,10 +161,10 @@ for (let z = 0; z < dimensions[2]; z++)
           );
       const mouth =
         Math.exp(
-          -(((py - mouthY) / 0.022) ** 2 + ((pz - mouthZ) / 0.06) ** 2)
+          -(((py - mouthY) / 0.035) ** 2 + ((pz - mouthZ) / 0.075) ** 2)
         ) *
-        Math.max(0, 1 - (Math.abs(px) / 0.62) ** 6) *
-        0.45;
+        Math.max(0, 1 - (Math.abs(px) / 0.5) ** 4) *
+        0.2;
       const index = ((z * dimensions[1] + y) * dimensions[0] + x) * 4;
       for (let part = 0; part < 3; part++)
         bytes[index + part] = DataUtils.toHalfFloat(clamp(parts[part], -1, 1));

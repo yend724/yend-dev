@@ -1,48 +1,23 @@
 import * as THREE from "three";
 
+import { createCrestVeils } from "./crest-veils";
 import { createFluid } from "./fluid";
+import { createHeadVeils } from "./head-veils";
+import { loadVolume } from "./sculpt-volume";
 import {
   pageFogFragment,
   fogVertex,
-  volumeFragment,
-  volumeVertex,
   trailVertex,
   trailFragment,
 } from "./shaders";
+import { createSmokeCharacter } from "./smoke-character";
+import { createSwimPath } from "./swim-path";
 import { createTrails } from "./trails";
-import { loadVolume } from "./volume";
 
 export type MistScene = {
   dispose: () => void;
   setPaused: (paused: boolean) => void;
 };
-type Pose = { y: number; x: number; scale: number; rotation: THREE.Quaternion };
-
-const pose = (
-  x: number,
-  y: number,
-  scale: number,
-  rx: number,
-  ry: number,
-  rz: number
-): Pose => ({
-  x,
-  y,
-  scale,
-  rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
-});
-
-// The camera stays level; a continuous 3D path reveals the face, back and tail.
-const poses = [
-  pose(2.05, 0.65, 1.35, -0.18, 0.9, 0.43),
-  pose(-3.0, -0.5, 0.86, -0.32, 2.9, -0.2),
-  pose(-3.0, -0.35, 0.86, 0.85, 3.6, 0.18),
-  pose(2.8, -0.5, 1.3, 0.15, 4.3, 0.15),
-  pose(-2.9, -0.5, 0.86, 1.12, 5.5, -0.1),
-  pose(2.7, 1.3, 0.8, -0.32, 2.65, -0.3),
-  pose(3, 1.7, 0.55, -0.4, 2.9, -0.3),
-];
-
 export const createMistScene = async (
   canvas: HTMLCanvasElement,
   onContextLost: () => void
@@ -94,31 +69,32 @@ export const createMistScene = async (
     renderer.dispose();
     throw error;
   }
-  const uniforms = {
-    ...shared,
-    uField: { value: volume.field },
-    uNoise: { value: volume.noise },
-    uInverseModel: { value: new THREE.Matrix4() },
-    uCameraMatrix: { value: camera.matrixWorld },
-    uInverseProjection: { value: camera.projectionMatrixInverse },
-    uLight: { value: new THREE.Vector3() },
-  };
-  const material = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: volumeVertex,
-    fragmentShader: volumeFragment,
-    transparent: true,
-    depthWrite: false,
-    depthTest: false,
-  });
-  const cloud = new THREE.Mesh(plane, material);
-  cloud.frustumCulled = false;
-  atmosphere.add(cloud);
+  const smoke = createSmokeCharacter(
+    volume.field,
+    volume.noise,
+    volume.headSmoke,
+    shared
+  );
+  smoke.mesh.matrixAutoUpdate = false;
+  atmosphere.add(smoke.mesh);
+  const crestGeometry = createCrestVeils(volume.field);
+  const headVeils = createHeadVeils(
+    crestGeometry,
+    volume.noise,
+    volume.smokeTexture,
+    shared
+  );
+  group.add(headVeils.mesh);
   const trails = new THREE.Mesh(
     createTrails(volume.field, window.innerWidth < 761),
     new THREE.ShaderMaterial({
-      uniforms: { ...shared, uNoise: uniforms.uNoise },
-      vertexShader: trailVertex,
+      uniforms: { ...shared, uNoise: { value: volume.noise } },
+      vertexShader: trailVertex
+        .replace("(1.-head*.6)", "(1.-head*.995)")
+        .replace(
+          "smoothstep(.7,1.65,position.z)",
+          "smoothstep(-1.6,-.8,position.z)"
+        ),
       fragmentShader: trailFragment,
       transparent: true,
       depthWrite: false,
@@ -154,14 +130,17 @@ export const createMistScene = async (
   const headUv = new THREE.Vector2(),
     bodyUv = new THREE.Vector2(),
     pointerUv = new THREE.Vector2();
-  const worldLight = new THREE.Vector3(-0.4, 1, 0.6).normalize();
-  const inverseRotation = new THREE.Quaternion();
   const disposeResources = () => {
     plane.dispose();
     trails.geometry.dispose();
     trails.material.dispose();
     fogMaterial.dispose();
-    material.dispose();
+    smoke.dispose();
+    crestGeometry.dispose();
+    headVeils.dispose();
+    volume.headSmoke.dispose();
+    volume.smokeTexture.dispose();
+    volume.smokeImage.close();
     volume.field.dispose();
     volume.noise.dispose();
     atmosphereTarget.dispose();
@@ -173,7 +152,7 @@ export const createMistScene = async (
   let width = 1,
     height = 1,
     mobile = false;
-  let anchors = [0, 1, 2, 3, 4, 5, 6];
+  let worksStart = 1;
   let paused = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let disposed = false,
     lost = false,
@@ -188,6 +167,8 @@ export const createMistScene = async (
     measuredTime = 0,
     measuredFrames = 0;
   const rotation = new THREE.Quaternion();
+  const swimPosition = new THREE.Vector3();
+  const swim = createSwimPath();
   const applyResolution = () => {
     const pixelRatio = Math.min(
       window.devicePixelRatio || 1,
@@ -209,25 +190,13 @@ export const createMistScene = async (
     camera.updateProjectionMatrix();
     fogUniforms.uAspect.value = camera.aspect;
     fluid?.setAspect(camera.aspect);
-    const top = (id: string) =>
-      (document.getElementById(id)?.getBoundingClientRect().top ?? 0) +
-      window.scrollY -
-      height * 0.25;
-    const works = top("works"),
-      libraries = top("libraries"),
-      playground = top("playground"),
-      about = top("about");
-    anchors = [
-      0,
-      works,
-      works + (libraries - works) * 0.5,
-      libraries,
-      playground,
-      about,
-      Math.max(about + 1, document.documentElement.scrollHeight - height),
-    ];
-    for (let i = 1; i < anchors.length; i++)
-      anchors[i] = Math.max(anchors[i], anchors[i - 1] + 1);
+    worksStart = Math.max(
+      1,
+      (document.getElementById("works")?.getBoundingClientRect().top ??
+        height) +
+        window.scrollY -
+        height * 0.25
+    );
   };
   const render = (now: number) => {
     frame = 0;
@@ -253,48 +222,25 @@ export const createMistScene = async (
     // A paused or reduced-motion scene has no scroll-linked transforms either.
     if (!paused)
       smoothScroll += (scroll - smoothScroll) * (1 - Math.exp(-delta * 7));
-    const position = smoothScroll;
-    let index = 0;
-    while (index < anchors.length - 2 && position > anchors[index + 1]) index++;
-    const progress = THREE.MathUtils.clamp(
-      (position - anchors[index]) / (anchors[index + 1] - anchors[index]),
-      0,
-      1
-    );
-    const eased = progress * progress * (3 - 2 * progress);
-    const from = poses[index],
-      to = poses[index + 1];
-    const transition = Math.sin(progress * Math.PI);
-    shared.uDissolve.value = paused
-      ? 0.2
-      : 0.12 +
-        transition * 0.62 +
-        Math.min(Math.abs(scroll - smoothScroll) / height, 1) * 0.16;
-    rotation.copy(from.rotation).slerp(to.rotation, eased);
+    const reading = THREE.MathUtils.smoothstep(smoothScroll, 0, worksStart);
+    shared.uDissolve.value =
+      0.15 +
+      reading * 0.1 +
+      Math.min(Math.abs(scroll - smoothScroll) / height, 1) * 0.15;
+    swim(elapsed, swimPosition, rotation);
     group.quaternion.copy(rotation);
-    const scale = THREE.MathUtils.lerp(from.scale, to.scale, eased);
     if (mobile) {
-      const hero = 1 - THREE.MathUtils.smoothstep(position, 0, anchors[1]);
-      const readingY =
-        index >= 5
-          ? 2
-          : index === 4
-            ? THREE.MathUtils.lerp(-1.3, 2, eased)
-            : -1.3;
       group.position.set(
-        THREE.MathUtils.lerp(0.85, 0.3, hero),
-        THREE.MathUtils.lerp(readingY, 1.35, hero),
-        0
+        swimPosition.x * 0.23,
+        1.25 + swimPosition.y * 0.4,
+        swimPosition.z * 0.3
       );
-      group.scale.setScalar(scale * THREE.MathUtils.lerp(0.4, 0.43, hero));
+      group.scale.setScalar(THREE.MathUtils.lerp(0.48, 0.4, reading));
     } else {
       const framing = Math.min(1, camera.aspect / 1.4);
-      group.position.set(
-        THREE.MathUtils.lerp(from.x, to.x, eased) * framing,
-        THREE.MathUtils.lerp(from.y, to.y, eased),
-        0
-      );
-      group.scale.setScalar(scale * framing);
+      group.position.copy(swimPosition);
+      group.position.x *= framing;
+      group.scale.setScalar(THREE.MathUtils.lerp(1.15, 0.9, reading) * framing);
     }
     if (!paused) {
       group.position.y += Math.sin(elapsed * 0.35) * 0.07;
@@ -302,9 +248,7 @@ export const createMistScene = async (
       group.position.y += pointerY * 0.04;
     }
     group.updateMatrixWorld();
-    uniforms.uInverseModel.value.copy(group.matrixWorld).invert();
-    inverseRotation.copy(group.quaternion).invert();
-    uniforms.uLight.value.copy(worldLight).applyQuaternion(inverseRotation);
+    smoke.mesh.matrix.copy(group.matrixWorld);
     if (!paused) {
       // The whole body displaces water carrying a faint tracer. No dye is
       // emitted from the tail and no persistent wake ribbons are drawn.
