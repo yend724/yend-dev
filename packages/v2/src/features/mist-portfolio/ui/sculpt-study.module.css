@@ -7,6 +7,15 @@
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.study canvas:active {
+  cursor: grabbing;
+}
+.study canvas:focus-visible {
+  outline: 1px solid #777;
+  outline-offset: -4px;
 }
 .srOnly {
   position: absolute;
@@ -15,7 +24,8 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.pause {
+.pause,
+.reset {
   position: absolute;
   right: 20px;
   bottom: 20px;
@@ -27,7 +37,28 @@
   cursor: pointer;
   font-size: 13px;
 }
-.pause:focus-visible {
+.reset {
+  right: 68px;
+  display: grid;
+  place-items: center;
+}
+.hint {
+  position: absolute;
+  left: 24px;
+  bottom: 28px;
+  margin: 0;
+  color: #888;
+  font: 11px sans-serif;
+  pointer-events: none;
+}
+@media (max-width: 500px) {
+  .hint {
+    left: 18px;
+    bottom: 76px;
+  }
+}
+.pause:focus-visible,
+.reset:focus-visible {
   outline: 1px solid #aaa;
 }
 .message {

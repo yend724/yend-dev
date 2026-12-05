@@ -9,9 +9,9 @@ class WaterRoute extends THREE.Curve<THREE.Vector3> {
   getPoint(t: number, target = new THREE.Vector3()) {
     const angle = t * Math.PI * 2 + 0.9;
     return target.set(
-      2.7 * Math.sin(angle) + 0.12 * Math.sin(angle * 2),
-      0.25 + 0.45 * Math.sin(angle * 2 - 0.8),
-      -1.7 * Math.cos(angle) + 0.06 * Math.sin(angle * 3)
+      3.6 * Math.sin(angle) + 0.06 * Math.sin(angle * 2),
+      0.25 + 0.24 * Math.sin(angle - 0.4),
+      -2.4 * Math.cos(angle)
     );
   }
 }
@@ -30,12 +30,16 @@ export const createSwimPath = () => {
   return (
     time: number,
     position: THREE.Vector3,
-    rotation: THREE.Quaternion
+    rotation: THREE.Quaternion,
+    metric = new THREE.Vector3(1, 1, 1)
   ) => {
-    const progress = (((time / 52) % 1) + 1) % 1;
-    route.getPointAt(progress, position);
-    route.getTangentAt(progress, forward);
-    route.getTangentAt((progress + 0.012) % 1, next);
+    const progress = (((time / 72) % 1) + 1) % 1;
+    route.getPointAt(progress, position).multiply(metric);
+    route.getTangentAt(progress, forward).multiply(metric).normalize();
+    route
+      .getTangentAt((progress + 0.012) % 1, next)
+      .multiply(metric)
+      .normalize();
     // The model's nose points along +Z. Bank into a turn without rolling
     // over, then allow the articulated tail to lag behind the new heading.
     basis.lookAt(forward, origin, up);
@@ -43,7 +47,7 @@ export const createSwimPath = () => {
     const turn = forward.z * next.x - forward.x * next.z;
     bank.setFromAxisAngle(
       axis,
-      THREE.MathUtils.clamp(-turn * 1.3, -0.22, 0.22)
+      THREE.MathUtils.clamp(-turn * 0.85, -0.12, 0.12)
     );
     rotation.multiply(bank);
   };

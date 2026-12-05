@@ -27,22 +27,24 @@ const fragmentShader = /* glsl */ `
   }
   float faceAbsorption(vec3 p){
     vec3 eye=vec3((abs(p.x)-.64)/.1,(p.y-.31)/.09,(p.z-1.05)/.13);
-    float eyeDensity=exp(-dot(eye,eye)*1.7)*.32;
+    float eyeDensity=exp(-dot(eye,eye)*1.7)*.48;
     float mouthY=-.065+.1*pow(p.x/.62,2.)+.05*exp(-pow((p.x-.05)/.22,2.));
     float mouthZ=.65+1.03*sqrt(max(0.,1.-pow(p.x/.72,2.)-pow((mouthY-.15)/.7,2.)));
     float mouth=exp(-pow((p.y-mouthY)/.035,2.)-pow((p.z-mouthZ)/.075,2.));
-    mouth*=max(0.,1.-pow(abs(p.x)/.5,4.))*.2;
+    mouth*=max(0.,1.-pow(abs(p.x)/.5,4.))*.24;
     return max(eyeDensity,mouth);
   }
   float partDistance(vec3 p,float part){
+    p=bodyPose(p,-1.,uTime);
     if(part<.5)return sampleParts(p).r;
-    if(part<1.5)return sampleParts(tailPose(p,-1.,uTime)).g;
+    if(part<1.5)return p.z< -1.1 ? sampleParts(tailPose(p,-1.,uTime)).g : 1.;
     p=finPose(p,-1.,uTime);p.x=abs(p.x);
     return sampleParts(p).b;
   }
   vec4 field(vec3 p){
+    p=bodyPose(p,-1.,uTime);
     vec4 body=sampleParts(p);
-    float tail=sampleParts(tailPose(p,-1.,uTime)).g;
+    float tail=p.z< -1.1 ? sampleParts(tailPose(p,-1.,uTime)).g : 1.;
     vec3 finPosition=finPose(p,-1.,uTime);finPosition.x=abs(finPosition.x);
     float fin=sampleParts(finPosition).b;
     float part=0.,closest=body.r;
@@ -62,7 +64,7 @@ const fragmentShader = /* glsl */ `
     vec3 origin=uCamera;
     vec3 direction=normalize(vLocal-uCamera);
     vec3 inverseDirection=1./direction;
-    vec3 t0=(vec3(-3.4,-3.5,-5.6)-origin)*inverseDirection,t1=(vec3(3.4,4.1,3.4)-origin)*inverseDirection;
+    vec3 t0=(vec3(-3.4,-3.5,-8.2)-origin)*inverseDirection,t1=(vec3(3.4,4.1,3.4)-origin)*inverseDirection;
     vec3 nearBounds=min(t0,t1),farBounds=max(t0,t1);
     float near=max(max(nearBounds.x,nearBounds.y),nearBounds.z);
     float far=min(min(farBounds.x,farBounds.y),farBounds.z);
@@ -98,7 +100,7 @@ const fragmentShader = /* glsl */ `
         float illumination=mix(.2,.42,appendage)+.95*pow(max(0.,normalLight),.7);
         float face=shape.y*(1.-uDissolve*.45)*(.45+.55*coherence);
         vec3 scattering=vec3((core*.32+veil*illumination)/max(core+veil,.001))*(1.-face*.9);
-        vec3 headUv=(q-vec3(-1.,-1.1,-1.5))/vec3(2.,2.6,3.4);
+        vec3 headUv=(bodyPose(q,-1.,uTime)-vec3(-1.,-1.1,-1.5))/vec3(2.,2.6,3.4);
         if(all(greaterThanEqual(headUv,vec3(0.)))&&all(lessThanEqual(headUv,vec3(1.)))){
           vec2 medium=texture(uHeadSmoke,headUv).rg;
           float headBlend=smoothstep(-1.5,-.8,q.z);
@@ -129,8 +131,8 @@ export const createSmokeCharacter = (
   headSmoke: THREE.Data3DTexture,
   shared: { uTime: { value: number }; uDissolve: { value: number } }
 ) => {
-  const geometry = new THREE.BoxGeometry(6.8, 7.6, 9);
-  geometry.translate(0, 0.3, -1.1);
+  const geometry = new THREE.BoxGeometry(6.8, 7.6, 11.6);
+  geometry.translate(0, 0.3, -2.4);
   const uniforms = {
     ...shared,
     uField: { value: field },

@@ -65,15 +65,7 @@ const profile = (z, channel) => {
 // The reference's centreline bends back toward the forehead at the tail.
 // A radius keyed only by z cannot represent that turn. Sweep an elliptical
 // cross-section along a continuous curve while retaining the existing head.
-const spineControls = [
-  [0.08, -0.75, 0.61, 1.02, 0.57],
-  [0.186, -1.83, 0.56, 0.84, 0.5],
-  [0.36, -2.905, 0.46, 0.66, 0.41],
-  [0.842, -3.91, 0.32, 0.42, 0.28],
-  [1.53, -4.307, 0.18, 0.25, 0.17],
-  [2.13, -4.203, 0.105, 0.13, 0.11],
-  [2.295, -3.861, 0.07, 0.085, 0.085],
-];
+const spineControls = space.spine;
 const spine = new CatmullRomCurve3(
   spineControls.map(([y, z]) => new Vector3(0, y, z))
 );
@@ -291,7 +283,7 @@ for (let z = 0; z < dimensions[2]; z++)
       const pz = minimum[2] + ((z + 0.5) / dimensions[2]) * extent[2];
       const parts = shape(px, py, pz);
       const eye =
-        0.32 *
+        0.48 *
         Math.exp(
           -(
             ((Math.abs(px) - 0.64) / 0.1) ** 2 +
@@ -314,7 +306,7 @@ for (let z = 0; z < dimensions[2]; z++)
           -(((py - mouthY) / 0.035) ** 2 + ((pz - mouthZ) / 0.075) ** 2)
         ) *
         Math.max(0, 1 - (Math.abs(px) / 0.5) ** 4) *
-        0.2;
+        0.24;
       const index = ((z * dimensions[1] + y) * dimensions[0] + x) * 4;
       for (let part = 0; part < 3; part++)
         bytes[index + part] = DataUtils.toHalfFloat(clamp(parts[part], -1, 1));

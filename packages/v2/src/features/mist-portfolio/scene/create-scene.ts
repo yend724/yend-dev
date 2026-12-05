@@ -14,6 +14,7 @@ import {
 } from "./shaders";
 import { createSmokeCharacter } from "./smoke-character";
 import { createSwimPath } from "./swim-path";
+import { createTailRig } from "./swim-rig";
 
 export type MistScene = {
   dispose: () => void;
@@ -39,7 +40,9 @@ export const createMistScene = async (
   const group = new THREE.Group();
   scene.add(group);
 
+  const rig = createTailRig();
   const shared = {
+    ...rig.uniforms,
     uTime: { value: 0 },
     uDissolve: { value: 0.15 },
   };
@@ -172,6 +175,9 @@ export const createMistScene = async (
     measuredFrames = 0;
   const rotation = new THREE.Quaternion();
   const swimPosition = new THREE.Vector3();
+  const swimMetric = new THREE.Vector3();
+  const bodyCenter = new THREE.Vector3(0, 0.2, -0.9);
+  const centerOffset = new THREE.Vector3();
   const swim = createSwimPath();
   const applyResolution = () => {
     const pixelRatio = Math.min(
@@ -222,6 +228,7 @@ export const createMistScene = async (
       }
     }
     if (!paused) elapsed += delta;
+    rig.update(elapsed);
     shared.uTime.value = elapsed;
     // A paused or reduced-motion scene has no scroll-linked transforms either.
     if (!paused)
@@ -231,26 +238,27 @@ export const createMistScene = async (
       0.15 +
       reading * 0.1 +
       Math.min(Math.abs(scroll - smoothScroll) / height, 1) * 0.15;
-    swim(elapsed, swimPosition, rotation);
+    const framing = mobile ? 1 : Math.min(1, camera.aspect / 1.4);
+    swimMetric.set(
+      mobile ? 0.16 : framing,
+      mobile ? 0.4 : 1,
+      mobile ? 0.13 : 1
+    );
+    swim(elapsed, swimPosition, rotation, swimMetric);
     group.quaternion.copy(rotation);
-    if (mobile) {
-      group.position.set(
-        swimPosition.x * 0.23,
-        1.25 + swimPosition.y * 0.4,
-        swimPosition.z * 0.3
-      );
-      group.scale.setScalar(THREE.MathUtils.lerp(0.48, 0.4, reading));
-    } else {
-      const framing = Math.min(1, camera.aspect / 1.4);
-      group.position.copy(swimPosition);
-      group.position.x *= framing;
-      group.scale.setScalar(THREE.MathUtils.lerp(1.15, 0.9, reading) * framing);
-    }
-    if (!paused) {
-      group.position.y += Math.sin(elapsed * 0.35) * 0.07;
-      group.position.x += pointerX * 0.08;
-      group.position.y += pointerY * 0.04;
-    }
+    group.scale.setScalar(
+      mobile
+        ? THREE.MathUtils.lerp(0.48, 0.4, reading)
+        : THREE.MathUtils.lerp(1.15, 0.9, reading) * framing
+    );
+    // Follow the route with the torso's centre, so turning does not swing the
+    // entire body around a stationary head. Heading uses the same mobile metric.
+    centerOffset
+      .copy(bodyCenter)
+      .multiplyScalar(group.scale.x)
+      .applyQuaternion(rotation);
+    group.position.copy(swimPosition).sub(centerOffset);
+    if (mobile) group.position.y += 1.25;
     group.updateMatrixWorld();
     smoke.mesh.matrix.copy(group.matrixWorld);
     if (!paused) {

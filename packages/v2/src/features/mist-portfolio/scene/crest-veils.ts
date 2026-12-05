@@ -193,7 +193,7 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
   ];
   const selected = [0, 1, 3, 5, 7, 9, 10, 11].map((index) => ({
     guide: guides[index],
-    opacity: index >= 9 ? 0.55 : 1,
+    opacity: index >= 9 ? 0.55 : index === 3 || index === 5 ? 0.2 : 1,
     lift: 0,
   }));
   selected.push(
@@ -230,7 +230,7 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
         [664, 148],
         [735, 183],
       ],
-      opacity: 0.2,
+      opacity: 0.09,
       lift: 0.35,
     },
     {
@@ -242,7 +242,7 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
         [682, 160],
         [739, 199],
       ],
-      opacity: 0.16,
+      opacity: 0.06,
       lift: 0.5,
     }
   );
@@ -330,6 +330,29 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
       }
     }
   });
+  // The guide view authors one side of the head. Continue those folds around
+  // the opposite side so turning in 3D does not reveal an untextured cap.
+  // Blend across the centre rather than doubling the brightness at the crown.
+  const vertices = opacities.length;
+  for (let i = 0; i < vertices; i++) {
+    const x = positions[i * 3];
+    const opacity =
+      opacities[i] * (1 - THREE.MathUtils.smoothstep(x, -0.2, 0.2));
+    opacities[i] = opacity;
+    positions.push(-x, positions[i * 3 + 1], positions[i * 3 + 2]);
+    normals.push(-normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]);
+    seeds.push(seeds[i] + 0.137);
+    opacities.push(opacity);
+    ages.push(ages[i]);
+    sides.push(sides[i]);
+  }
+  const triangleIndices = indices.length;
+  for (let i = 0; i < triangleIndices; i += 3)
+    indices.push(
+      indices[i] + vertices,
+      indices[i + 2] + vertices,
+      indices[i + 1] + vertices
+    );
   const geometry = new THREE.BufferGeometry();
   for (const [name, values, size] of [
     ["position", positions, 3],
