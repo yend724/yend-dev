@@ -1,8 +1,10 @@
 import * as THREE from "three";
 
+import { createAppendageVeils } from "./appendage-veils";
 import { createCrestVeils } from "./crest-veils";
 import { createFluid } from "./fluid";
 import { createHeadVeils } from "./head-veils";
+import { createSculptTrails } from "./sculpt-trails";
 import { loadVolume } from "./sculpt-volume";
 import {
   pageFogFragment,
@@ -12,7 +14,6 @@ import {
 } from "./shaders";
 import { createSmokeCharacter } from "./smoke-character";
 import { createSwimPath } from "./swim-path";
-import { createTrails } from "./trails";
 
 export type MistScene = {
   dispose: () => void;
@@ -85,8 +86,10 @@ export const createMistScene = async (
     shared
   );
   group.add(headVeils.mesh);
+  const appendageVeils = createAppendageVeils(volume.smokeTexture, shared);
+  group.add(appendageVeils.mesh);
   const trails = new THREE.Mesh(
-    createTrails(volume.field, window.innerWidth < 761),
+    createSculptTrails(volume.field, window.innerWidth < 761),
     new THREE.ShaderMaterial({
       uniforms: { ...shared, uNoise: { value: volume.noise } },
       vertexShader: trailVertex
@@ -138,6 +141,7 @@ export const createMistScene = async (
     smoke.dispose();
     crestGeometry.dispose();
     headVeils.dispose();
+    appendageVeils.dispose();
     volume.headSmoke.dispose();
     volume.smokeTexture.dispose();
     volume.smokeImage.close();

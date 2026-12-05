@@ -1,11 +1,14 @@
 import * as THREE from "three";
 import { ImprovedNoise } from "three/addons/math/ImprovedNoise.js";
 
+import sculptSpace from "./sculpt-space.json";
+
 // The trails follow the same 3D body, then gradually drift away from its surface.
 export const createSculptTrails = (
   field: THREE.Data3DTexture,
   mobile: boolean
 ) => {
+  const [nx, ny, nz] = sculptSpace.dimensions;
   const encoded = field.image.data as Uint16Array;
   const data = Float32Array.from(
     encoded,
@@ -16,21 +19,25 @@ export const createSculptTrails = (
     return Math.min(a, b) - h * h * k * 0.25;
   };
   const read = (x: number, y: number, z: number) => {
-    const index = ((z * 80 + y) * 96 + x) * 4;
-    const mirror = ((z * 80 + y) * 96 + (95 - x)) * 4;
+    const index = ((z * ny + y) * nx + x) * 4;
+    const mirror = ((z * ny + y) * nx + (nx - 1 - x)) * 4;
     return blend(
-      blend(data[index], data[index + 1], 0.25 * 127.5),
+      blend(data[index], data[index + 1], 0.08 * 127.5),
       Math.min(data[index + 2], data[mirror + 2]),
-      0.16 * 127.5
+      0.12 * 127.5
     );
   };
   const distance = (p: THREE.Vector3) => {
-    const x = THREE.MathUtils.clamp(((p.x + 3) / 6) * 96 - 0.5, 0, 94.999);
-    const y = THREE.MathUtils.clamp(((p.y + 2.2) / 5) * 80 - 0.5, 0, 78.999);
-    const z = THREE.MathUtils.clamp(
-      ((p.z + 4.4) / 7.4) * 128 - 0.5,
+    const x = THREE.MathUtils.clamp(((p.x + 3) / 6) * nx - 0.5, 0, nx - 1.001);
+    const y = THREE.MathUtils.clamp(
+      ((p.y - sculptSpace.minimum[1]) / sculptSpace.extent[1]) * ny - 0.5,
       0,
-      126.999
+      ny - 1.001
+    );
+    const z = THREE.MathUtils.clamp(
+      ((p.z - sculptSpace.minimum[2]) / sculptSpace.extent[2]) * nz - 0.5,
+      0,
+      nz - 1.001
     );
     const ix = Math.floor(x),
       iy = Math.floor(y),
@@ -66,9 +73,9 @@ export const createSculptTrails = (
     return n.set(x1 - x0, y1 - y0, z1 - z0).normalize();
   };
   const candidates: number[] = [];
-  for (let z = 1; z < 127; z++)
-    for (let y = 1; y < 79; y++)
-      for (let x = 1; x < 95; x++) {
+  for (let z = 1; z < nz - 1; z++)
+    for (let y = 1; y < ny - 1; y++)
+      for (let x = 1; x < nx - 1; x++) {
         if (Math.abs(read(x, y, z) - 127.5) > 2) continue;
         candidates.push(x, y, z);
       }
@@ -97,9 +104,9 @@ export const createSculptTrails = (
     const index = Math.floor((random() * candidates.length) / 3) * 3;
     const [x, y, z] = candidates.slice(index, index + 3);
     point.set(
-      -3 + ((x + 0.5) / 96) * 6,
-      -2.2 + ((y + 0.5) / 80) * 5,
-      -4.4 + ((z + 0.5) / 128) * 7.4
+      -3 + ((x + 0.5) / nx) * 6,
+      sculptSpace.minimum[1] + ((y + 0.5) / ny) * sculptSpace.extent[1],
+      sculptSpace.minimum[2] + ((z + 0.5) / nz) * sculptSpace.extent[2]
     );
     point.x += (random() - 0.5) * 0.05;
     point.y += (random() - 0.5) * 0.05;

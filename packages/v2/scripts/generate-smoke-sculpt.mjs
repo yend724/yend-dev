@@ -1,8 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { bakeHeadSmoke } from "./bake-head-smoke.mjs";
+import space from "../src/features/mist-portfolio/scene/sculpt-space.json" with { type: "json" };
 import {
   BufferGeometry,
+  CatmullRomCurve3,
+  Vector3,
   BufferAttribute,
   DataUtils,
   MeshBasicMaterial,
@@ -13,9 +16,8 @@ import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 // Sculpt an original, continuous volume from the profile icon's silhouette.
 // Export a smooth GLB surface and RGBA distance data used to seed the edge wisps.
 // Keep dimensions and bounds in sync with scene/sculpt-volume.ts.
-const dimensions = [96, 80, 128];
-const minimum = [-3, -2.2, -4.4];
-const extent = [6, 5, 7.4];
+const dimensions = space.dimensions;
+const { minimum, extent } = space;
 const bytes = new Uint16Array(
   dimensions[0] * dimensions[1] * dimensions[2] * 4
 );
@@ -24,34 +26,6 @@ const blend = (a, b, k) => {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
   return Math.min(a, b) - h * h * k * 0.25;
 };
-// Swept leaf, with a curved centreline and a round, tapering cross-section.
-const leaf = (x, y, z, root, tip, width, thickness, bow) => {
-  const dx = tip[0] - root[0],
-    dy = tip[1] - root[1],
-    dz = tip[2] - root[2];
-  const length = Math.hypot(dx, dy, dz);
-  const t = clamp(
-    ((x - root[0]) * dx + (y - root[1]) * dy + (z - root[2]) * dz) /
-      (length * length),
-    0.001,
-    0.999
-  );
-  const sine = Math.sin(t * Math.PI);
-  const px = x - root[0] - dx * t,
-    py = y - root[1] - dy * t - bow * sine,
-    pz = z - root[2] - dz * t;
-  const side = (px * dz - pz * dx) / Math.hypot(dx, dz);
-  const radius = width * Math.pow(sine, 0.65) * (1 - t * 0.35) + 0.012;
-  const depth = thickness * Math.pow(sine, 0.6) + 0.012;
-  const cross =
-    (Math.hypot(side / radius, py / depth) - 1) * Math.min(radius, depth);
-  const cap = Math.max(
-    -((x - root[0]) * dx + (y - root[1]) * dy + (z - root[2]) * dz) / length,
-    ((x - tip[0]) * dx + (y - tip[1]) * dy + (z - tip[2]) * dz) / length
-  );
-  return Math.max(cross, cap);
-};
-
 // A single loft carries the back and belly continuously into the tail stock.
 // [longitudinal position, half width, upper height, centre height, lower height]
 // The forehead is full above the eye; the jaw is a much shallower continuation
@@ -88,6 +62,185 @@ const profile = (z, channel) => {
     (t * t * t - t * t) * m1
   );
 };
+// The reference's centreline bends back toward the forehead at the tail.
+// A radius keyed only by z cannot represent that turn. Sweep an elliptical
+// cross-section along a continuous curve while retaining the existing head.
+const spineControls = [
+  [0.08, -0.75, 0.61, 1.02, 0.57],
+  [0.186, -1.83, 0.56, 0.84, 0.5],
+  [0.36, -2.905, 0.46, 0.66, 0.41],
+  [0.842, -3.91, 0.32, 0.42, 0.28],
+  [1.53, -4.307, 0.18, 0.25, 0.17],
+  [2.13, -4.203, 0.105, 0.13, 0.11],
+  [2.295, -3.861, 0.07, 0.085, 0.085],
+];
+const spine = new CatmullRomCurve3(
+  spineControls.map(([y, z]) => new Vector3(0, y, z))
+);
+const spineLength = spine.getLength();
+const radiiAt = (t) => {
+  const u = t * (spineControls.length - 1),
+    i = Math.min(spineControls.length - 2, Math.floor(u)),
+    f = u - i;
+  const before = spineControls[Math.max(0, i - 1)],
+    a = spineControls[i],
+    b = spineControls[i + 1],
+    after = spineControls[Math.min(spineControls.length - 1, i + 2)];
+  return [2, 3, 4].map((channel) =>
+    Math.max(
+      0.025,
+      (2 * f ** 3 - 3 * f * f + 1) * a[channel] +
+        (f ** 3 - 2 * f * f + f) * (b[channel] - before[channel]) * 0.5 +
+        (-2 * f ** 3 + 3 * f * f) * b[channel] +
+        (f ** 3 - f * f) * (after[channel] - a[channel]) * 0.5
+    )
+  );
+};
+const spineSteps = 64;
+const spineSegments = Array.from({ length: spineSteps }, (_, i) => {
+  const a = spine.getPoint(i / spineSteps),
+    b = spine.getPoint((i + 1) / spineSteps);
+  const dy = b.y - a.y,
+    dz = b.z - a.z,
+    length = Math.hypot(dy, dz);
+  const ra = radiiAt(i / spineSteps),
+    rb = radiiAt((i + 1) / spineSteps);
+  return {
+    y: a.y,
+    z: a.z,
+    dy,
+    dz,
+    length,
+    ny: -dz / length,
+    nz: dy / length,
+    ra,
+    rb,
+    maxRadius: Math.max(...ra, ...rb) + 0.02,
+    index: i,
+  };
+});
+const curvedTrunk = (x, y, z) => {
+  let closest = Infinity,
+    selected = spineSegments[0],
+    fraction = 0;
+  // Find the centreline first, then evaluate one continuous cross-section.
+  // Unioning short elliptical capsules scalloped the surface at every join.
+  for (const segment of spineSegments) {
+    const f = clamp(
+      ((y - segment.y) * segment.dy + (z - segment.z) * segment.dz) /
+        segment.length ** 2,
+      0,
+      1
+    );
+    const py = y - segment.y - segment.dy * f,
+      pz = z - segment.z - segment.dz * f;
+    const distance = py * py + pz * pz;
+    if (distance < closest) {
+      closest = distance;
+      selected = segment;
+      fraction = f;
+    }
+  }
+  const s = selected,
+    f = fraction,
+    progress = (s.index + f) / spineSteps;
+  const py = y - s.y - s.dy * f,
+    pz = z - s.z - s.dz * f;
+  const radial = py * s.ny + pz * s.nz;
+  const rx = s.ra[0] + (s.rb[0] - s.ra[0]) * f;
+  const side = radial < 0 ? 2 : 1,
+    ry = s.ra[side] + (s.rb[side] - s.ra[side]) * f;
+  const capRadius = Math.min(rx, ry);
+  const axial =
+    progress === 0 || progress === 1 ? (py * s.dy + pz * s.dz) / s.length : 0;
+  return [
+    (Math.hypot(x / rx, radial / ry, axial / capRadius) - 1) * capRadius,
+    progress,
+  ];
+};
+// Thin, curved fluke lobes in their own 3D frame. The lifted tail twists the
+// plane of the flukes; using world-Y thickness made them flattened spikes.
+const sculptFin = (rootPosition, tip, planeNormal, width, thickness, bow) => {
+  const root = new Vector3(...rootPosition),
+    end = new Vector3(...tip);
+  const axis = end.clone().sub(root).normalize();
+  const side = new Vector3().crossVectors(planeNormal, axis).normalize();
+  const control = root.clone().lerp(end, 0.5).addScaledVector(side, bow);
+  // Solve the closest point on the actual quadratic curve. A chain of short
+  // capsules left notches along the thin leading and trailing edges.
+  const a = root.toArray();
+  const b = control.clone().sub(root).multiplyScalar(2).toArray();
+  const c = end.clone().add(root).addScaledVector(control, -2).toArray();
+  const span = end.clone().sub(root),
+    lengthSquared = span.lengthSq();
+  const normal = planeNormal.clone().normalize();
+  return (x, y, z) => {
+    const px = x - a[0],
+      py = y - a[1],
+      pz = z - a[2];
+    let t = clamp(
+      (px * span.x + py * span.y + pz * span.z) / lengthSquared,
+      0,
+      1
+    );
+    for (let i = 0; i < 5; i++) {
+      const qx = b[0] * t + c[0] * t * t - px,
+        qy = b[1] * t + c[1] * t * t - py,
+        qz = b[2] * t + c[2] * t * t - pz;
+      const tx = b[0] + 2 * c[0] * t,
+        ty = b[1] + 2 * c[1] * t,
+        tz = b[2] + 2 * c[2] * t;
+      const denominator =
+        tx * tx + ty * ty + tz * tz + 2 * (qx * c[0] + qy * c[1] + qz * c[2]);
+      t = clamp(
+        t - (qx * tx + qy * ty + qz * tz) / Math.max(denominator, 0.001),
+        0,
+        1
+      );
+    }
+    const qx = px - b[0] * t - c[0] * t * t,
+      qy = py - b[1] * t - c[1] * t * t,
+      qz = pz - b[2] * t - c[2] * t * t;
+    let tx = b[0] + 2 * c[0] * t,
+      ty = b[1] + 2 * c[1] * t,
+      tz = b[2] + 2 * c[2] * t;
+    const length = Math.hypot(tx, ty, tz);
+    tx /= length;
+    ty /= length;
+    tz /= length;
+    let sx = normal.y * tz - normal.z * ty,
+      sy = normal.z * tx - normal.x * tz,
+      sz = normal.x * ty - normal.y * tx;
+    const sideLength = Math.hypot(sx, sy, sz);
+    sx /= sideLength;
+    sy /= sideLength;
+    sz /= sideLength;
+    const nx = ty * sz - tz * sy,
+      ny = tz * sx - tx * sz,
+      nz = tx * sy - ty * sx;
+    const u = qx * sx + qy * sy + qz * sz,
+      v = qx * nx + qy * ny + qz * nz;
+    const cap = t === 0 || t === 1 ? qx * tx + qy * ty + qz * tz : 0;
+    const sine = Math.sin(Math.PI * t);
+    const radius = 0.025 + width * sine ** 0.8 * (1 - t * 0.22),
+      depth = 0.022 + thickness * sine ** 0.65;
+    return (
+      (Math.hypot(u / radius, v / depth, cap / depth) - 1) *
+      Math.min(radius, depth)
+    );
+  };
+};
+const [leftFluke, rightFluke, pectoral] = space.appendages.map(
+  ({ root, tip, normal, width, thickness, bow }) =>
+    sculptFin(
+      root,
+      tip,
+      new Vector3(...normal).normalize(),
+      width,
+      thickness,
+      bow
+    )
+);
 const shape = (x, y, z) => {
   const rx = Math.max(0.005, profile(z, 1));
   const cy = profile(z, 3);
@@ -108,30 +261,27 @@ const shape = (x, y, z) => {
           (Math.hypot(x / rx, (y - cy) / ry) - 1) * Math.min(rx, ry),
           -3.25 - z
         );
-  const body = Math.max(trunk, -1.65 - z);
-  const peduncle = Math.max(trunk, z + 1.05);
-  const fluke = leaf(
-    Math.abs(x),
-    y,
-    z,
-    [0, 1.06, -3.2],
-    [1.25, 1.37, -3.78],
-    0.33,
-    0.105,
-    0.1
-  );
-  const fin = leaf(
-    x,
-    y,
-    z,
-    [0.48, -0.27, 0.43],
-    [1.48, -1.4, -1.65],
-    0.34,
-    0.12,
-    -0.13
-  );
+  const [curveDistance, progress] =
+    z < -0.55 ? curvedTrunk(x, y, z) : [trunk, 0];
+  const t = clamp((-z - 0.55) / 0.85, 0, 1),
+    curveWeight = t * t * (3 - 2 * t);
+  const connected = trunk * (1 - curveWeight) + curveDistance * curveWeight;
+  const body = Math.max(connected, (progress - 0.35) * spineLength);
+  const peduncle = Math.max(connected, (0.2 - progress) * spineLength);
+  const fluke = Math.min(leftFluke(x, y, z), rightFluke(x, y, z));
+  const fin = pectoral(x, y, z);
   return [body, blend(peduncle, fluke, 0.16), fin];
 };
+
+// Check actual thickness inside the new curved torso before serializing it.
+for (const [y, z] of [
+  [0.36, -2.905],
+  [0.842, -3.91],
+]) {
+  const parts = shape(0, y, z);
+  if (Math.min(parts[0], parts[1]) > -0.2)
+    throw new Error("Curved torso lost its solid interior");
+}
 
 for (let z = 0; z < dimensions[2]; z++)
   for (let y = 0; y < dimensions[1]; y++)
@@ -205,7 +355,7 @@ console.log(
 
 // Export the same sculpt as a GLB for independent geometry inspection.
 // The browser integrates smoke through the distance field produced above.
-const resolution = 96;
+const resolution = 128;
 const cubes = new MarchingCubes(
   resolution,
   new MeshBasicMaterial(),
@@ -221,11 +371,11 @@ for (let z = 0; z < resolution; z++)
       const py = minimum[1] + (y / resolution) * extent[1];
       const pz = minimum[2] + (z / resolution) * extent[2];
       const parts = shape(px, py, pz);
-      const fin = shape(Math.abs(px), py, pz)[2];
+      const fin = pectoral(Math.abs(px), py, pz);
       cubes.field[(z * resolution + y) * resolution + x] = -blend(
-        blend(parts[0], parts[1], 0.25),
+        blend(parts[0], parts[1], 0.08),
         fin,
-        0.16
+        0.12
       );
     }
 cubes.update();
@@ -246,8 +396,8 @@ for (let i = 0; i < positions.length; i += 3) {
 }
 const source = new BufferGeometry();
 source.setAttribute("position", new BufferAttribute(positions, 3));
-source.setAttribute("normal", new BufferAttribute(normals, 3));
 const mesh = mergeVertices(source, 1e-5);
+mesh.computeVertexNormals();
 mesh.computeBoundingBox();
 const pos = mesh.getAttribute("position").array;
 const norm = mesh.getAttribute("normal").array;

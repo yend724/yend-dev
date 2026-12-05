@@ -1,16 +1,27 @@
 import * as THREE from "three";
 
+import sculptSpace from "./sculpt-space.json";
+
 // Deliberate long folds over the forehead and shoulder. Sample the sculpt itself
 // so the folds follow its rounded cap instead of crossing the face as straight lines.
 export const createCrestVeils = (field: THREE.Data3DTexture) => {
+  const [nx, ny, nz] = sculptSpace.dimensions;
   const source = field.image.data as Uint16Array;
-  const density = Float32Array.from({ length: 96 * 80 * 128 }, (_, i) =>
+  const density = Float32Array.from({ length: nx * ny * nz }, (_, i) =>
     THREE.DataUtils.fromHalfFloat(source[i * 4])
   );
   const sample = (p: THREE.Vector3) => {
-    const x = THREE.MathUtils.clamp(((p.x + 3) / 6) * 96 - 0.5, 0, 94.999),
-      y = THREE.MathUtils.clamp(((p.y + 2.2) / 5) * 80 - 0.5, 0, 78.999),
-      z = THREE.MathUtils.clamp(((p.z + 4.4) / 7.4) * 128 - 0.5, 0, 126.999);
+    const x = THREE.MathUtils.clamp(((p.x + 3) / 6) * nx - 0.5, 0, nx - 1.001),
+      y = THREE.MathUtils.clamp(
+        ((p.y - sculptSpace.minimum[1]) / sculptSpace.extent[1]) * ny - 0.5,
+        0,
+        ny - 1.001
+      ),
+      z = THREE.MathUtils.clamp(
+        ((p.z - sculptSpace.minimum[2]) / sculptSpace.extent[2]) * nz - 0.5,
+        0,
+        nz - 1.001
+      );
     const ix = Math.floor(x),
       iy = Math.floor(y),
       iz = Math.floor(z);
@@ -19,7 +30,7 @@ export const createCrestVeils = (field: THREE.Data3DTexture) => {
       for (let dy = 0; dy < 2; dy++)
         for (let dx = 0; dx < 2; dx++)
           value +=
-            density[((iz + dz) * 80 + iy + dy) * 96 + ix + dx] *
+            density[((iz + dz) * ny + iy + dy) * nx + ix + dx] *
             (dx ? x - ix : 1 - x + ix) *
             (dy ? y - iy : 1 - y + iy) *
             (dz ? z - iz : 1 - z + iz);

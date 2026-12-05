@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import { createAppendageVeils } from "./appendage-veils";
 import { createCrestVeils } from "./crest-veils";
 import { createHeadVeils } from "./head-veils";
 import { createSculptTrails } from "./sculpt-trails";
@@ -24,6 +25,10 @@ export const createSculptStudy = async (
   camera.lookAt(0, 0, 0);
   const query = new URLSearchParams(window.location.search);
   const triptych = query.get("view") === "triptych";
+  const requestedTime = Number(query.get("time") ?? 0);
+  const initialTime = Number.isFinite(requestedTime)
+    ? THREE.MathUtils.clamp(requestedTime, 0, 120)
+    : 0;
   const requestedYaw = Number(query.get("yaw") ?? 0);
   const yaw = Number.isFinite(requestedYaw)
     ? THREE.MathUtils.clamp(requestedYaw, -180, 180)
@@ -92,12 +97,14 @@ export const createSculptStudy = async (
       shared
     );
     group.add(headVeils.mesh);
+    const appendageVeils = createAppendageVeils(volume.smokeTexture, shared);
+    group.add(appendageVeils.mesh);
     scene.add(group);
-    return { group, smoke, headVeils };
+    return { group, smoke, headVeils, appendageVeils };
   });
   let frame = 0,
     previous = 0,
-    elapsed = 0;
+    elapsed = initialTime;
   let paused = true;
   const resize = () => {
     const width = canvas.clientWidth,
@@ -167,6 +174,7 @@ export const createSculptStudy = async (
       subjects.forEach((s) => {
         s.smoke.dispose();
         s.headVeils.dispose();
+        s.appendageVeils.dispose();
       });
       volume.field.dispose();
       volume.noise.dispose();

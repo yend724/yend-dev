@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import space from "./sculpt-space.json";
+
 // Decode both assets before allocating GPU resources so a failed fetch or
 // decompression cannot leave a partial scene behind.
 const readVolume = async (
@@ -25,8 +27,9 @@ const readVolume = async (
 };
 
 export const loadVolume = async (signal?: AbortSignal) => {
+  const [width, height, depth] = space.dimensions;
   const [buffer, headBuffer] = await Promise.all([
-    readVolume("sunameri-volume", 96 * 80 * 128 * 4 * 2, signal),
+    readVolume("sunameri-volume", width * height * depth * 4 * 2, signal),
     readVolume("head-smoke", 128 ** 3 * 2, signal),
   ]);
   signal?.throwIfAborted();
@@ -49,7 +52,7 @@ export const loadVolume = async (signal?: AbortSignal) => {
   smokeTexture.anisotropy = 4;
   smokeTexture.needsUpdate = true;
   const data = new Uint16Array(buffer);
-  const field = new THREE.Data3DTexture(data, 96, 80, 128);
+  const field = new THREE.Data3DTexture(data, width, height, depth);
   field.format = THREE.RGBAFormat;
   field.type = THREE.HalfFloatType;
   field.minFilter = field.magFilter = THREE.LinearFilter;

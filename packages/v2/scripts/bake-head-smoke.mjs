@@ -28,7 +28,7 @@ export const bakeHeadSmoke = async (shape) => {
           py = minimum[1] + ((y + 0.5) / size) * extent[1],
           pz = minimum[2] + ((z + 0.5) / size) * extent[2];
         const [body, tail, fin] = shape(Math.abs(px), py, pz);
-        const sdf = blend(blend(body, tail, 0.25), fin, 0.16);
+        const sdf = blend(blend(body, tail, 0.08), fin, 0.12);
         if (sdf > 0.32) continue;
         const wx = noise.noise(px * 0.65 + 3, py * 0.65, pz * 0.65);
         const wy = noise.noise(px * 0.65, py * 0.65 + 7, pz * 0.65 + 4);

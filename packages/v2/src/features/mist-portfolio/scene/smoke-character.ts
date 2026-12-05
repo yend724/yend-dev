@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import { articulation } from "./sculpt-motion";
+import space from "./sculpt-space.json";
 
 const fragmentShader = /* glsl */ `
   precision highp sampler3D;
@@ -12,8 +13,8 @@ const fragmentShader = /* glsl */ `
   ${articulation}
   uniform float uDissolve;
   varying vec3 vLocal;
-  const vec3 boxMin=vec3(-3.,-2.2,-4.4);
-  const vec3 boxMax=vec3(3.,2.8,3.);
+  const vec3 boxMin=vec3(${space.minimum.map((n) => n.toFixed(3)).join(",")});
+  const vec3 boxMax=vec3(${space.minimum.map((n, i) => (n + space.extent[i]).toFixed(3)).join(",")});
 
   vec4 sampleParts(vec3 p){
     vec3 uv=(p-boxMin)/(boxMax-boxMin);
@@ -47,20 +48,21 @@ const fragmentShader = /* glsl */ `
     float part=0.,closest=body.r;
     if(tail<closest){part=1.;closest=tail;}
     if(fin<closest){part=2.;closest=fin;}
-    return vec4(blend(blend(body.r,tail,.25),fin,.16),faceAbsorption(p),part,closest);
+    return vec4(blend(blend(body.r,tail,.08),fin,.12),faceAbsorption(p),part,closest);
   }
   vec3 flow(vec3 p) {
     vec3 turbulence=texture(uNoise,p*.065+vec3(0.,-uTime*.001,uTime*.002)).rgb-.5;
     vec3 fine=texture(uNoise,p*.17+vec3(uTime*.003,0.,-uTime*.004)).rgb-.5;
     float head=smoothstep(.6,1.55,p.z);
-    p+=turbulence*mix(.13+uDissolve*.15,.045,head)+fine*mix(.022,.009,head);
+    float thin=max(smoothstep(.55,.95,abs(p.x)),1.-smoothstep(-2.8,-1.5,p.z));
+    p+=turbulence*mix(mix(.13+uDissolve*.15,.045,head),.035,thin)+fine*mix(.022,.009,max(head,thin));
     return p;
   }
   void main() {
     vec3 origin=uCamera;
     vec3 direction=normalize(vLocal-uCamera);
     vec3 inverseDirection=1./direction;
-    vec3 t0=(vec3(-3.2,-3.4,-4.8)-origin)*inverseDirection,t1=(vec3(3.2,4.,3.2)-origin)*inverseDirection;
+    vec3 t0=(vec3(-3.4,-3.5,-5.6)-origin)*inverseDirection,t1=(vec3(3.4,4.1,3.4)-origin)*inverseDirection;
     vec3 nearBounds=min(t0,t1),farBounds=max(t0,t1);
     float near=max(max(nearBounds.x,nearBounds.y),nearBounds.z);
     float far=min(min(farBounds.x,farBounds.y),farBounds.z);
@@ -88,11 +90,12 @@ const fragmentShader = /* glsl */ `
         float coherence=mix(.55+smoothstep(.25,.66,cloud)*.45,.9,head*.85);
         float shell=exp(-abs(shape.x+.015+(broad-.5)*mix(.09,.05,head))*mix(28.,25.,head));
         float tail=1.-smoothstep(-2.7,1.3,q.z);
-        float core=inside*mix(.10,.26,head)*coherence;
-        float veil=shell*mix(.12+wisps*2.8,.8+wisps*2.2,head)*coherence;
-        float density=(core+veil)*(1.-uDissolve*(.35+tail*.5));
+        float appendage=step(1.5,shape.z);
+        float core=inside*mix(mix(.10,.26,head),.2,appendage)*coherence;
+        float veil=shell*mix(.38+wisps*3.,.8+wisps*2.2,head)*coherence*mix(1.,.45,appendage);
+        float density=(core+veil)*(1.-uDissolve*(.35+tail*.5))*mix(1.,1.3,appendage);
         float normalLight=clamp((partDistance(q+uLight*.06,shape.z)-shape.w)/.06,-1.,1.);
-        float illumination=.2+.95*pow(max(0.,normalLight),.7);
+        float illumination=mix(.2,.42,appendage)+.95*pow(max(0.,normalLight),.7);
         float face=shape.y*(1.-uDissolve*.45)*(.45+.55*coherence);
         vec3 scattering=vec3((core*.32+veil*illumination)/max(core+veil,.001))*(1.-face*.9);
         vec3 headUv=(q-vec3(-1.,-1.1,-1.5))/vec3(2.,2.6,3.4);
@@ -126,8 +129,8 @@ export const createSmokeCharacter = (
   headSmoke: THREE.Data3DTexture,
   shared: { uTime: { value: number }; uDissolve: { value: number } }
 ) => {
-  const geometry = new THREE.BoxGeometry(6.4, 7.4, 8);
-  geometry.translate(0, 0.3, -0.8);
+  const geometry = new THREE.BoxGeometry(6.8, 7.6, 9);
+  geometry.translate(0, 0.3, -1.1);
   const uniforms = {
     ...shared,
     uField: { value: field },

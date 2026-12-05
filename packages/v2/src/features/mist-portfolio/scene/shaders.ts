@@ -1,4 +1,4 @@
-import { articulation } from "./motion";
+import { articulation } from "./sculpt-motion";
 
 export const noise = /* glsl */ `
   float hash(vec3 p) { p = fract(p * .3183099 + vec3(.1,.2,.3)); p *= 17.; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
